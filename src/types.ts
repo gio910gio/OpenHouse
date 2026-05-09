@@ -1,0 +1,146 @@
+export type Role = 'specialist' | 'manager' | 'director' | 'administrator' | 'admin';
+
+export interface Employee {
+  id: string;
+  personalNumber: string;
+  fullName: string;
+  role: Role;
+  managerPn?: string;
+  active: boolean;
+  mustChangePassword: boolean;
+}
+
+export interface Child {
+  id: string;
+  personalNumber: string;
+  fullName: string;
+  birthDate?: string;
+  active: boolean;
+}
+
+export interface RefItem {
+  id: string;
+  code: string;
+  name: string;
+  state: 'pending' | 'active' | 'inactive';
+}
+
+export interface Tariff {
+  id: string;
+  personalNumber: string;
+  programCode: string;
+  funderCode: string;
+  statusCode: string;
+  price: number;
+  active: boolean;
+  validFrom?: string;
+  validTo?: string | null;
+}
+
+export interface PlanItem {
+  id: string;
+  planId: string;
+  childPn: string;
+  programCode: string;
+  funderCode: string;
+  statusCode: string;
+  visits: number;
+  price: number;
+}
+
+export interface MonthlyPlan {
+  id: string;
+  year: number;
+  month: number;
+  employeePn: string;
+  managerPn: string;
+  state: 'draft' | 'submitted' | 'approved';
+  items: PlanItem[];
+}
+
+export interface ReportItem {
+  id: string;
+  reportId: string;
+  childPn: string;
+  programCode: string;
+  funderCode: string;
+  statusCode: string;
+  visits: number;
+  price: number;
+  overridePrice: boolean;
+  correctionMode: boolean;
+}
+
+export interface Report {
+  id: string;
+  year: number;
+  month: number;
+  employeePn: string;
+  state: 'draft' | 'submitted' | 'in_correction' | 'finalized';
+  items: ReportItem[];
+}
+
+export type DeviationKind =
+  | 'visits_gt_plan'
+  | 'price_differs'
+  | 'child_outside_plan'
+  | 'visits_lt_plan';
+
+export interface Deviation {
+  id: string;
+  year: number;
+  month: number;
+  employeePn: string;
+  childPn: string;
+  programCode: string;
+  funderCode: string;
+  statusCode: string;
+  kind: DeviationKind;
+  planVisits: number;
+  reportVisits: number;
+  tariffPrice: number;
+  reportPrice: number;
+  state: 'pending' | 'approved' | 'rejected';
+  resolutionNote: string;
+  required: boolean;
+}
+
+export interface PayrollEntry {
+  id: string;
+  year: number;
+  month: number;
+  employeePn: string;
+  gross: number;
+  pension: number;
+  incomeTax: number;
+  net: number;
+  manual: boolean;
+  comment: string;
+}
+
+export interface MonthClosing {
+  year: number;
+  month: number;
+  closed: boolean;
+  closedAt?: string;
+  closedBy?: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actorPn: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface Notification {
+  id: string;
+  recipientPn: string;
+  title: string;
+  body: string;
+  read: boolean;
+  createdAt: string;
+}

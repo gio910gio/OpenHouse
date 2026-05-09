@@ -1,0 +1,458 @@
+import { supabase } from './supabase';
+import type { Employee, Child, RefItem, Tariff, Role } from '../types';
+
+function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): Employee {
+  return {
+    id: r.id as string,
+    personalNumber: r.personal_number as string,
+    fullName: (r.full_name as string) ?? '',
+    role: (r.role as Role) ?? 'specialist',
+    managerPn: r.manager_id ? pnById.get(r.manager_id as string) : undefined,
+    active: !!r.active,
+    mustChangePassword: !!r.must_change_password,
+  };
+}
+
+function mapChild(r: Record<string, unknown>): Child {
+  return {
+    id: r.id as string,
+    personalNumber: r.personal_number as string,
+    fullName: (r.full_name as string) ?? '',
+    birthDate: (r.birth_date as string | null) ?? undefined,
+    active: !!r.active,
+  };
+}
+
+function mapRef(r: Record<string, unknown>): RefItem {
+  return {
+    id: r.id as string,
+    code: r.code as string,
+    name: (r.name as string) ?? '',
+    state: (r.state as RefItem['state']) ?? 'active',
+  };
+}
+
+function mapTariff(r: Record<string, unknown>): Tariff {
+  return {
+    id: r.id as string,
+    personalNumber: r.personal_number as string,
+    programCode: r.program_code as string,
+    funderCode: r.funder_code as string,
+    statusCode: r.status_code as string,
+    price: Number(r.price ?? 0),
+    active: !!r.active,
+    validFrom: (r.valid_from as string | null) ?? undefined,
+    validTo: (r.valid_to as string | null) ?? null,
+  };
+}
+
+export async function getEmployees(): Promise<Employee[]> {
+  const { data, error } = await supabase.from('employees').select('*').order('created_at');
+  if (error) throw error;
+  const rows = data ?? [];
+  const pnById = new Map<string, string>(rows.map(r => [r.id as string, r.personal_number as string]));
+  return rows.map(r => mapEmployee(r, pnById));
+}
+
+export async function getChildren(): Promise<Child[]> {
+  const { data, error } = await supabase.from('children').select('*').order('created_at');
+  if (error) throw error;
+  return (data ?? []).map(mapChild);
+}
+
+export async function getPrograms(): Promise<RefItem[]> {
+  const { data, error } = await supabase.from('programs').select('*').order('created_at');
+  if (error) throw error;
+  return (data ?? []).map(mapRef);
+}
+
+export async function getFunders(): Promise<RefItem[]> {
+  const { data, error } = await supabase.from('funders').select('*').order('created_at');
+  if (error) throw error;
+  return (data ?? []).map(mapRef);
+}
+
+export async function getStatuses(): Promise<RefItem[]> {
+  const { data, error } = await supabase.from('statuses').select('*').order('created_at');
+  if (error) throw error;
+  return (data ?? []).map(mapRef);
+}
+
+export async function getTariffs(): Promise<Tariff[]> {
+  const { data, error } = await supabase.from('tariffs').select('*')
+    .is('valid_to', null)
+    .eq('active', true)
+    .order('valid_from', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map(mapTariff);
+}
+
+export async function getTariffHistory(key: { personalNumber: string; programCode: string; funderCode: string; statusCode: string }): Promise<Tariff[]> {
+  const { data, error } = await supabase.from('tariffs').select('*')
+    .eq('personal_number', key.personalNumber)
+    .eq('program_code', key.programCode)
+    .eq('funder_code', key.funderCode)
+    .eq('status_code', key.statusCode)
+    .order('valid_from', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map(mapTariff);
+}
+
+export async function loadBasics() {
+  const [employees, children, programs, funders, statuses, tariffs] = await Promise.all([
+    getEmployees(), getChildren(), getPrograms(), getFunders(), getStatuses(), getTariffs(),
+  ]);
+  return { employees, children, programs, funders, statuses, tariffs };
+}
+
+// ---------- audit ----------
+
+export interface AuditArgs {
+  actorPn: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  oldValue?: unknown;
+  newValue?: unknown;
+}
+
+export interface AuditRow {
+  id: string;
+  actorPn: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export async function getAuditLogs(limit = 200): Promise<AuditRow[]> {
+  const { data, error } = await supabase.from('audit_log').select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data ?? []).map(r => ({
+    id: r.id as string,
+    actorPn: (r.actor_pn as string) ?? '',
+    action: (r.action as string) ?? '',
+    entity: (r.entity as string) ?? '',
+    entityId: (r.entity_id as string) ?? '',
+    details: (r.details as Record<string, unknown>) ?? {},
+    createdAt: r.created_at as string,
+  }));
+}
+
+export async function createAuditLog(a: AuditArgs) {
+  const details: Record<string, unknown> = {};
+  if (a.oldValue !== undefined) details.old = a.oldValue;
+  if (a.newValue !== undefined) details.new = a.newValue;
+  const { error } = await supabase.from('audit_log').insert({
+    actor_pn: a.actorPn,
+    action: a.action,
+    entity: a.entity,
+    entity_id: a.entityId,
+    details,
+  });
+  if (error) throw error;
+}
+
+// ---------- role rules ----------
+
+export function canManageReference(role: Role): boolean {
+  return role === 'manager' || role === 'director' || role === 'admin';
+}
+
+export function canDelete(role: Role): boolean {
+  return role === 'manager' || role === 'director' || role === 'admin';
+}
+
+export function canApprove(role: Role): boolean {
+  return role === 'director' || role === 'admin';
+}
+
+export function initialRefState(role: Role): 'pending' | 'active' {
+  return role === 'director' || role === 'admin' ? 'active' : 'pending';
+}
+
+// ---------- employees ----------
+
+async function managerIdForPn(pn: string | undefined): Promise<string | null> {
+  if (!pn) return null;
+  const { data, error } = await supabase.from('employees').select('id').eq('personal_number', pn).maybeSingle();
+  if (error) throw error;
+  return data?.id ?? null;
+}
+
+export async function createEmployee(e: Employee, actorPn: string) {
+  const manager_id = await managerIdForPn(e.managerPn);
+  const { data, error } = await supabase.from('employees').insert({
+    personal_number: e.personalNumber,
+    full_name: e.fullName,
+    role: e.role,
+    active: e.active,
+    must_change_password: e.mustChangePassword,
+    manager_id,
+  }).select().maybeSingle();
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'create', entity: 'employees', entityId: (data?.id as string) ?? e.personalNumber, newValue: e });
+}
+
+export async function updateEmployee(e: Employee, actorPn: string) {
+  const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', e.id).maybeSingle();
+  if (eOld) throw eOld;
+  const manager_id = await managerIdForPn(e.managerPn);
+  const { error } = await supabase.from('employees').update({
+    personal_number: e.personalNumber,
+    full_name: e.fullName,
+    role: e.role,
+    active: e.active,
+    must_change_password: e.mustChangePassword,
+    manager_id,
+  }).eq('id', e.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'update', entity: 'employees', entityId: e.id, oldValue: old, newValue: e });
+}
+
+export async function canDeleteEmployee(pn: string): Promise<{ ok: boolean; reason?: string }> {
+  const checks: [string, string][] = [
+    ['monthly_plans', 'employee_pn'],
+    ['reports', 'employee_pn'],
+    ['payroll_entries', 'employee_pn'],
+    ['tariffs', 'personal_number'],
+    ['deviations', 'employee_pn'],
+  ];
+  for (const [table, col] of checks) {
+    const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, pn);
+    if (error) throw error;
+    if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
+  }
+  return { ok: true };
+}
+
+export async function deleteEmployee(e: Employee, actorPn: string) {
+  const guard = await canDeleteEmployee(e.personalNumber);
+  if (!guard.ok) throw new Error(guard.reason ?? 'delete blocked');
+  const { error } = await supabase.from('employees').delete().eq('id', e.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'delete', entity: 'employees', entityId: e.id, oldValue: e });
+}
+
+// ---------- children ----------
+
+export async function createChild(c: Child, actorPn: string) {
+  const { data, error } = await supabase.from('children').insert({
+    personal_number: c.personalNumber,
+    full_name: c.fullName,
+    birth_date: c.birthDate || null,
+    active: c.active,
+  }).select().maybeSingle();
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'create', entity: 'children', entityId: (data?.id as string) ?? c.personalNumber, newValue: c });
+}
+
+export async function updateChild(c: Child, actorPn: string) {
+  const { data: old, error: eOld } = await supabase.from('children').select('*').eq('id', c.id).maybeSingle();
+  if (eOld) throw eOld;
+  const { error } = await supabase.from('children').update({
+    personal_number: c.personalNumber,
+    full_name: c.fullName,
+    birth_date: c.birthDate || null,
+    active: c.active,
+  }).eq('id', c.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'update', entity: 'children', entityId: c.id, oldValue: old, newValue: c });
+}
+
+export async function canDeleteChild(pn: string): Promise<{ ok: boolean; reason?: string }> {
+  const checks: [string, string][] = [
+    ['plan_items', 'child_pn'],
+    ['report_items', 'child_pn'],
+    ['deviations', 'child_pn'],
+  ];
+  for (const [table, col] of checks) {
+    const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, pn);
+    if (error) throw error;
+    if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
+  }
+  return { ok: true };
+}
+
+export async function deleteChild(c: Child, actorPn: string) {
+  const guard = await canDeleteChild(c.personalNumber);
+  if (!guard.ok) throw new Error(guard.reason ?? 'delete blocked');
+  const { error } = await supabase.from('children').delete().eq('id', c.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'delete', entity: 'children', entityId: c.id, oldValue: c });
+}
+
+// ---------- reference (programs / funders / statuses) ----------
+
+export type RefKind = 'programs' | 'funders' | 'statuses';
+
+function refUsageChecks(kind: RefKind, code: string): [string, string][] {
+  const col = kind === 'programs' ? 'program_code' : kind === 'funders' ? 'funder_code' : 'status_code';
+  return [
+    ['tariffs', col],
+    ['plan_items', col],
+    ['report_items', col],
+    ['deviations', col],
+  ];
+}
+
+export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: string) {
+  const state = r.state === 'inactive' ? 'inactive' : initialRefState(role);
+  const { data, error } = await supabase.from(kind).insert({
+    code: r.code, name: r.name, state,
+  }).select().maybeSingle();
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'create', entity: kind, entityId: (data?.id as string) ?? r.code, newValue: { ...r, state } });
+}
+
+export async function updateRef(kind: RefKind, r: RefItem, role: Role, actorPn: string) {
+  const { data: old, error: eOld } = await supabase.from(kind).select('*').eq('id', r.id).maybeSingle();
+  if (eOld) throw eOld;
+  const state = role === 'manager' && r.state === 'active' ? 'pending' : r.state;
+  const { error } = await supabase.from(kind).update({
+    code: r.code, name: r.name, state,
+  }).eq('id', r.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'update', entity: kind, entityId: r.id, oldValue: old, newValue: { ...r, state } });
+}
+
+export async function approveRef(kind: RefKind, r: RefItem, actorPn: string) {
+  const { error } = await supabase.from(kind).update({ state: 'active' }).eq('id', r.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'approve', entity: kind, entityId: r.id, oldValue: r, newValue: { ...r, state: 'active' } });
+}
+
+export async function canDeleteRef(kind: RefKind, code: string): Promise<{ ok: boolean; reason?: string }> {
+  for (const [table, col] of refUsageChecks(kind, code)) {
+    const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, code);
+    if (error) throw error;
+    if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
+  }
+  return { ok: true };
+}
+
+export async function deleteRef(kind: RefKind, r: RefItem, actorPn: string) {
+  const guard = await canDeleteRef(kind, r.code);
+  if (!guard.ok) throw new Error(guard.reason ?? 'delete blocked');
+  const { error } = await supabase.from(kind).delete().eq('id', r.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'delete', entity: kind, entityId: r.id, oldValue: r });
+}
+
+// ---------- tariffs ----------
+
+function today() { return new Date().toISOString().slice(0, 10); }
+
+export async function createTariff(t: Tariff, actorPn: string) {
+  const validFrom = t.validFrom || today();
+  // close any currently-open tariff for the same key
+  const { data: open, error: oErr } = await supabase.from('tariffs').select('*')
+    .eq('personal_number', t.personalNumber)
+    .eq('program_code', t.programCode)
+    .eq('funder_code', t.funderCode)
+    .eq('status_code', t.statusCode)
+    .is('valid_to', null);
+  if (oErr) throw oErr;
+  for (const row of open ?? []) {
+    const { error } = await supabase.from('tariffs').update({ valid_to: validFrom }).eq('id', row.id);
+    if (error) throw error;
+  }
+  const { data, error } = await supabase.from('tariffs').insert({
+    personal_number: t.personalNumber,
+    program_code: t.programCode,
+    funder_code: t.funderCode,
+    status_code: t.statusCode,
+    price: t.price,
+    active: t.active,
+    valid_from: validFrom,
+    valid_to: null,
+  }).select().maybeSingle();
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'create', entity: 'tariffs', entityId: (data?.id as string) ?? '', newValue: { ...t, validFrom } });
+}
+
+export async function updateTariff(t: Tariff, actorPn: string) {
+  const { data: old, error: eOld } = await supabase.from('tariffs').select('*').eq('id', t.id).maybeSingle();
+  if (eOld) throw eOld;
+  if (!old) throw new Error('ტარიფი ვერ მოიძებნა');
+
+  const newValidFrom = t.validFrom || today();
+
+  const keyChanged =
+    old.personal_number !== t.personalNumber ||
+    old.program_code !== t.programCode ||
+    old.funder_code !== t.funderCode ||
+    old.status_code !== t.statusCode;
+  const priceChanged = Number(old.price) !== Number(t.price);
+
+  if (!keyChanged && !priceChanged) {
+    // only cosmetic fields; update in place, preserving history
+    const { error } = await supabase.from('tariffs').update({
+      active: t.active,
+      updated_at: new Date().toISOString(),
+    }).eq('id', t.id);
+    if (error) throw error;
+    await createAuditLog({ actorPn, action: 'update', entity: 'tariffs', entityId: t.id, oldValue: old, newValue: t });
+    return;
+  }
+
+  // close old row from newValidFrom
+  const { error: cErr } = await supabase.from('tariffs').update({
+    valid_to: newValidFrom,
+    updated_at: new Date().toISOString(),
+  }).eq('id', t.id);
+  if (cErr) throw cErr;
+
+  // if the key changed, also close any other open row for the new key
+  if (keyChanged) {
+    const { data: otherOpen } = await supabase.from('tariffs').select('id')
+      .eq('personal_number', t.personalNumber)
+      .eq('program_code', t.programCode)
+      .eq('funder_code', t.funderCode)
+      .eq('status_code', t.statusCode)
+      .is('valid_to', null);
+    for (const row of otherOpen ?? []) {
+      await supabase.from('tariffs').update({ valid_to: newValidFrom }).eq('id', row.id);
+    }
+  }
+
+  const { data: inserted, error: iErr } = await supabase.from('tariffs').insert({
+    personal_number: t.personalNumber,
+    program_code: t.programCode,
+    funder_code: t.funderCode,
+    status_code: t.statusCode,
+    price: t.price,
+    active: t.active,
+    valid_from: newValidFrom,
+    valid_to: null,
+  }).select().maybeSingle();
+  if (iErr) throw iErr;
+  await createAuditLog({ actorPn, action: 'update', entity: 'tariffs', entityId: (inserted?.id as string) ?? t.id, oldValue: old, newValue: { ...t, validFrom: newValidFrom } });
+}
+
+export async function canDeleteTariff(t: Tariff): Promise<{ ok: boolean; reason?: string }> {
+  const { count, error } = await supabase.from('plan_items').select('id', { count: 'exact', head: true })
+    .eq('program_code', t.programCode)
+    .eq('funder_code', t.funderCode)
+    .eq('status_code', t.statusCode);
+  if (error) throw error;
+  if ((count ?? 0) > 0) return { ok: false, reason: 'დაკავშირებული ჩანაწერები: plan_items' };
+  const { count: rc, error: re } = await supabase.from('report_items').select('id', { count: 'exact', head: true })
+    .eq('program_code', t.programCode)
+    .eq('funder_code', t.funderCode)
+    .eq('status_code', t.statusCode);
+  if (re) throw re;
+  if ((rc ?? 0) > 0) return { ok: false, reason: 'დაკავშირებული ჩანაწერები: report_items' };
+  return { ok: true };
+}
+
+export async function deleteTariff(t: Tariff, actorPn: string) {
+  const guard = await canDeleteTariff(t);
+  if (!guard.ok) throw new Error(guard.reason ?? 'delete blocked');
+  const { error } = await supabase.from('tariffs').delete().eq('id', t.id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'delete', entity: 'tariffs', entityId: t.id, oldValue: t });
+}
