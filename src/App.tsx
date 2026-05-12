@@ -7,6 +7,10 @@ import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
 import { ManagerPlans, SpecialistReport, PreviousMonthCopy } from './screens/PlanReport';
 import { Comparison, Corrections, MonthClosing, MonthlyReport, Payroll } from './screens/Workflow';
+import {
+  DiscrepancyApproval, MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
+  MonthCloseHistory, FilesHistory, Packages, ChildrenBalances, MyPayroll,
+} from './screens/Placeholders';
 
 function App() {
   const [lang, setLang] = useState<Lang>('ka');
@@ -27,17 +31,27 @@ function App() {
       case 'dashboard': return <Dashboard />;
       case 'employees': return <Employees />;
       case 'children': return <Children />;
+      case 'users': return <Employees />;
       case 'reference': return <ReferenceData />;
       case 'tariffs': return <Tariffs />;
       case 'plans': return <ManagerPlans />;
       case 'reports': return <SpecialistReport />;
       case 'previous': return <PreviousMonthCopy />;
       case 'comparison': return <Comparison />;
+      case 'discrepancies': return <DiscrepancyApproval />;
       case 'corrections': return <Corrections />;
       case 'closing': return <MonthClosing />;
-      case 'monthly': return <MonthlyReport />;
+      case 'monthly_general': return <MonthlyGeneralReport />;
       case 'payroll': return <Payroll />;
+      case 'my_payroll': return <MyPayroll />;
+      case 'pension': return <PensionReport />;
+      case 'income_tax': return <IncomeTaxReport />;
+      case 'net_payout': return <NetPayoutReport />;
+      case 'packages': return <Packages />;
+      case 'balances': return <ChildrenBalances />;
+      case 'close_history': return <MonthCloseHistory />;
       case 'audit': return <AuditLog />;
+      case 'files_history': return <FilesHistory />;
       case 'settings': return <Settings />;
     }
   })();
