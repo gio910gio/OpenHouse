@@ -32,7 +32,7 @@ const GROUPS: Group[] = [
     { key: 'users', label: 'მომხმარებლების მართვა', icon: UserCog, roles: ['manager', 'director', 'admin'] },
   ]},
   { title: 'ცნობარები', items: [
-    { key: 'reference', label: 'ცნობარები', icon: BookOpen, roles: ['specialist', 'manager', 'director', 'administrator', 'admin'] },
+    { key: 'reference', label: 'ცნობარები', icon: BookOpen, roles: ['manager', 'director', 'administrator', 'admin'] },
     { key: 'tariffs', label: 'ტარიფები', icon: Calculator, roles: ['manager', 'director', 'admin'] },
   ]},
   { title: 'სამუშაო პროცესი', items: [
@@ -72,11 +72,10 @@ export function visibleKeysForRole(role: Role): NavKey[] {
 export function Layout({ current, onNavigate, children }: { current: NavKey; onNavigate: (k: NavKey) => void; children: ReactNode }) {
   const t = useT();
   const { lang, setLang } = useLang();
-  const { currentUserPn, employees, logout, notifications, markNotificationRead, setAs } = useStore();
+  const { currentUserPn, employees, logout, notifications, markNotificationRead, setAs, previewRole, setPreviewRole } = useStore();
   const user = employees.find(e => e.personalNumber === currentUserPn)!;
 
-  const [previewRole, setPreviewRole] = useState<Role>(user.role);
-  const effectiveRole: Role = previewRole ?? user.role;
+  const effectiveRole: Role = previewRole;
 
   const [open, setOpen] = useState(false);
   const [showNotif, setShowNotif] = useState(false);
@@ -118,14 +117,14 @@ export function Layout({ current, onNavigate, children }: { current: NavKey; onN
             <div>{t(user.role)}</div>
           </div>
           <div>
-            <div className="text-[10px] uppercase text-slate-500 mb-1">Preview როლი</div>
+            <div className="text-[10px] uppercase text-slate-500 mb-1">ტესტ რეჟიმი — როლი:</div>
             <select value={effectiveRole} onChange={e => setPreviewRole(e.target.value as Role)}
               className="w-full text-xs px-2 py-1.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-              <option value="specialist">სპეციალისტი</option>
-              <option value="manager">მენეჯერი</option>
-              <option value="director">დირექტორი</option>
-              <option value="administrator">ადმინისტრატორი</option>
               <option value="admin">ადმინი</option>
+              <option value="administrator">ადმინისტრატორი</option>
+              <option value="director">დირექტორი</option>
+              <option value="manager">მენეჯერი</option>
+              <option value="specialist">სპეციალისტი</option>
             </select>
           </div>
         </div>

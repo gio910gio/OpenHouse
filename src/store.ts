@@ -12,6 +12,8 @@ import { loadBasics as loadBasicsFromDb } from './lib/api';
 
 interface State {
   currentUserPn: string | null;
+  previewRole: 'specialist' | 'manager' | 'director' | 'administrator' | 'admin';
+  setPreviewRole: (r: State['previewRole']) => void;
   basicsStatus: 'idle' | 'loading' | 'ready' | 'error';
   basicsError: string | null;
   employees: Employee[];
@@ -56,6 +58,8 @@ function uid() { return Math.random().toString(36).slice(2, 10); }
 
 export const useStore = create<State>((set, get) => ({
   currentUserPn: null,
+  previewRole: 'admin',
+  setPreviewRole: (r) => set({ previewRole: r }),
   basicsStatus: 'idle',
   basicsError: null,
   employees: seedEmployees,
