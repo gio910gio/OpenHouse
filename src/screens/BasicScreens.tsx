@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, Lock, Unlock, Mail, Search, ChevronUp, ChevronDown } from 'lucide-react';
 import * as api from '../lib/api';
 
 type Toast = { kind: 'ok' | 'err'; text: string } | null;
@@ -22,21 +22,128 @@ function ToastBar({ toast }: { toast: Toast }) {
   );
 }
 
+const ROLE_LABEL_KA: Record<Role, string> = {
+  specialist: 'სპეციალისტი',
+  manager: 'მენეჯერი',
+  director: 'დირექტორი',
+  administrator: 'ადმინისტრატორი',
+  admin: 'ადმინი',
+};
+
+const STATUS_LABEL_KA: Record<'active' | 'inactive' | 'blocked', string> = {
+  active: 'აქტიური', inactive: 'არააქტიური', blocked: 'დაბლოკილი',
+};
+
+function allowedRoles(actorRole: Role): Role[] {
+  if (actorRole === 'admin') return ['specialist', 'administrator', 'manager', 'director', 'admin'];
+  if (actorRole === 'director') return ['specialist', 'administrator', 'manager'];
+  if (actorRole === 'manager') return ['specialist', 'administrator'];
+  return [];
+}
+
+function formatDateTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+type EmployeeDraft = Employee & { _new?: boolean };
+type EmpErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'email' | 'phone' | 'role', string>>;
+
 export function Employees() {
-  const t = useT();
   const { employees, loadBasics } = useStore();
   const actor = useActor();
-  const [editing, setEditing] = useState<(Employee & { _new?: boolean }) | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'' | Role>('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'active' | 'inactive' | 'blocked'>('');
+  const [pageSize, setPageSize] = useState(10);
+  const [page, setPage] = useState(1);
+  const [sortBy, setSortBy] = useState<'personalNumber' | 'firstName' | 'lastName' | 'email' | 'role' | 'status' | 'lastLoginAt'>('personalNumber');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const [editing, setEditing] = useState<EmployeeDraft | null>(null);
+  const [errors, setErrors] = useState<EmpErrors>({});
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
-  const canManage = api.canManageReference(actor.role);
+  const canCreate = allowedRoles(actor.role).length > 0;
+  const isAdmin = actor.role === 'admin';
+
+  const filtered = (() => {
+    const q = search.trim().toLowerCase();
+    let rows = employees.filter(e => {
+      if (q && !(
+        e.personalNumber.toLowerCase().includes(q) ||
+        (e.firstName ?? '').toLowerCase().includes(q) ||
+        (e.lastName ?? '').toLowerCase().includes(q) ||
+        (e.email ?? '').toLowerCase().includes(q)
+      )) return false;
+      if (roleFilter && e.role !== roleFilter) return false;
+      if (statusFilter && (e.status ?? 'active') !== statusFilter) return false;
+      return true;
+    });
+    rows = [...rows].sort((a, b) => {
+      const av = String((a as unknown as Record<string, unknown>)[sortBy] ?? '').toLowerCase();
+      const bv = String((b as unknown as Record<string, unknown>)[sortBy] ?? '').toLowerCase();
+      if (av < bv) return sortDir === 'asc' ? -1 : 1;
+      if (av > bv) return sortDir === 'asc' ? 1 : -1;
+      return 0;
+    });
+    return rows;
+  })();
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const current = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const toggleSort = (key: typeof sortBy) => {
+    if (sortBy === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortBy(key); setSortDir('asc'); }
+  };
+
+  const openCreate = () => {
+    setErrors({});
+    const roles = allowedRoles(actor.role);
+    setEditing({
+      id: '', personalNumber: '', fullName: '', firstName: '', lastName: '',
+      email: '', phone: '', language: 'ka', status: 'active',
+      role: (roles[0] ?? 'specialist') as Role, active: true, mustChangePassword: true, _new: true,
+    });
+  };
+
+  const openEdit = (e: Employee) => { setErrors({}); setEditing({ ...e, _new: false }); };
+
+  const validate = async (d: EmployeeDraft): Promise<EmpErrors> => {
+    const errs: EmpErrors = {};
+    if (!/^\d{11}$/.test(d.personalNumber)) errs.personalNumber = 'პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან';
+    if (!d.firstName || d.firstName.length > 100) errs.firstName = 'სავალდებულო, მაქს. 100 სიმბოლო';
+    if (!d.lastName || d.lastName.length > 100) errs.lastName = 'სავალდებულო, მაქს. 100 სიმბოლო';
+    if (!d.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) errs.email = 'ელფოსტის ფორმატი არასწორია';
+    if (d.phone && !/^[\d+\-\s()]{5,20}$/.test(d.phone)) errs.phone = 'ტელეფონის ფორმატი არასწორია';
+    if (!allowedRoles(actor.role).includes(d.role)) errs.role = 'აკრძალული როლი';
+    if (!errs.personalNumber) {
+      const uniq = await api.isPnUnique(d.personalNumber, d._new ? undefined : d.id);
+      if (!uniq) errs.personalNumber = 'ასეთი პირადი ნომერი უკვე არსებობს';
+    }
+    if (!errs.email && d.email) {
+      const uniq = await api.isEmailUnique(d.email, d._new ? undefined : d.id);
+      if (!uniq) errs.email = 'ასეთი ელფოსტა უკვე არსებობს';
+    }
+    return errs;
+  };
 
   const save = async () => {
     if (!editing) return;
     setBusy(true);
     try {
+      const errs = await validate(editing);
+      setErrors(errs);
+      if (Object.keys(errs).length > 0) { setBusy(false); return; }
       if (editing._new) await api.createEmployee(editing, actor.pn);
       else await api.updateEmployee(editing, actor.pn);
       await loadBasics();
@@ -47,66 +154,217 @@ export function Employees() {
     } finally { setBusy(false); }
   };
 
-  const remove = async () => {
-    if (!editing || editing._new) return;
-    if (!confirm('დარწმუნებული ხართ რომ გსურთ წაშლა?')) return;
-    setBusy(true);
+  const toggleBlock = async (e: Employee) => {
+    const blocked = (e.status ?? 'active') === 'blocked';
+    const action = blocked ? 'განბლოკვა' : 'დაბლოკვა';
+    if (!confirm(`დარწმუნებული ხართ რომ გსურთ ${action}?`)) return;
     try {
-      await api.deleteEmployee(editing, actor.pn);
+      await api.toggleEmployeeBlock(e.id, !blocked, actor.pn);
+      await loadBasics();
+      notify('ok', blocked ? 'განბლოკილია' : 'დაბლოკილია');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+    }
+  };
+
+  const resend = async (e: Employee) => {
+    try {
+      await api.resendTempPassword(e.id, actor.pn);
+      notify('ok', 'დროებითი პაროლი გაიგზავნა');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    if (!deleteReason.trim()) { notify('err', 'მიუთითეთ წაშლის მიზეზი'); return; }
+    try {
+      await api.softDeleteEmployee(deleteTarget.id, deleteReason.trim(), actor.pn);
       await loadBasics();
       notify('ok', 'წაშლილია');
-      setEditing(null);
-    } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
-    } finally { setBusy(false); }
+      setDeleteTarget(null);
+      setDeleteReason('');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+    }
   };
+
+  const sortIcon = (key: typeof sortBy) => sortBy !== key ? null : (sortDir === 'asc' ? <ChevronUp size={12} className="inline ml-1" /> : <ChevronDown size={12} className="inline ml-1" />);
 
   return (
     <div>
-      <PageHeader title={t('employees')} actions={canManage ? (
-        <Button onClick={() => setEditing({ id: '', personalNumber: '', fullName: '', role: 'specialist', active: true, mustChangePassword: true, _new: true })}>
-          <Plus size={16} /> {t('add')}
-        </Button>) : undefined} />
+      <PageHeader title="მომხმარებლების მართვა" actions={canCreate ? (
+        <Button onClick={openCreate}><Plus size={16} /> ახალი მომხმარებელი</Button>
+      ) : undefined} />
+
+      <div className="flex flex-wrap gap-2 mb-4 items-center">
+        <div className="relative">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="ძიება: პ/ნ, სახელი, გვარი, ელფოსტა" className="pl-9 w-80" />
+        </div>
+        <Select value={roleFilter} onChange={e => { setRoleFilter(e.target.value as Role | ''); setPage(1); }}>
+          <option value="">ყველა როლი</option>
+          {(['specialist','administrator','manager','director','admin'] as Role[]).map(r => (
+            <option key={r} value={r}>{ROLE_LABEL_KA[r]}</option>
+          ))}
+        </Select>
+        <Select value={statusFilter} onChange={e => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}>
+          <option value="">ყველა სტატუსი</option>
+          <option value="active">აქტიური</option>
+          <option value="inactive">არააქტიური</option>
+          <option value="blocked">დაბლოკილი</option>
+        </Select>
+        <div className="ml-auto flex items-center gap-2 text-sm text-slate-600">
+          <span>გვერდზე</span>
+          <Select value={pageSize} onChange={e => { setPageSize(+e.target.value); setPage(1); }}>
+            <option value={10}>10</option><option value={25}>25</option><option value={50}>50</option>
+          </Select>
+        </div>
+      </div>
+
       <Card>
-        {employees.length === 0 ? <Empty text={t('no_data')} /> : (
-        <Table>
-          <thead><tr><Th>{t('personal_number')}</Th><Th>{t('name')}</Th><Th>{t('role')}</Th><Th>{t('state')}</Th></tr></thead>
-          <tbody>
-            {employees.map(e => (
-              <tr key={e.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => canManage && setEditing(e)}>
-                <Td className="font-mono text-xs">{e.personalNumber}</Td>
-                <Td>{e.fullName}</Td>
-                <Td><Badge tone="teal">{t(e.role)}</Badge></Td>
-                <Td>{e.active ? <Badge tone="green">{t('active')}</Badge> : <Badge tone="slate">{t('inactive')}</Badge>}</Td>
+        {filtered.length === 0 ? <Empty text="მონაცემები არ მოიძებნა" /> : (
+          <Table>
+            <thead>
+              <tr>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>პირადი ნომერი{sortIcon('personalNumber')}</span></Th>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('firstName')}>სახელი{sortIcon('firstName')}</span></Th>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('lastName')}>გვარი{sortIcon('lastName')}</span></Th>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('email')}>ელფოსტა{sortIcon('email')}</span></Th>
+                <Th>ტელეფონი</Th>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('role')}>როლი{sortIcon('role')}</span></Th>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>სტატუსი{sortIcon('status')}</span></Th>
+                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('lastLoginAt')}>ბოლო შესვლა{sortIcon('lastLoginAt')}</span></Th>
+                <Th>მოქმედებები</Th>
               </tr>
-            ))}
-          </tbody>
-        </Table>)}
+            </thead>
+            <tbody>
+              {current.map(e => {
+                const status = e.status ?? (e.active ? 'active' : 'inactive');
+                const isBlocked = status === 'blocked' || (e.failedLoginAttempts ?? 0) >= 5;
+                return (
+                  <tr key={e.id} className="hover:bg-slate-50">
+                    <Td className="font-mono text-xs">{e.personalNumber}</Td>
+                    <Td>{e.firstName || '—'}</Td>
+                    <Td>{e.lastName || '—'}</Td>
+                    <Td className="text-slate-700">{e.email || '—'}</Td>
+                    <Td className="text-slate-700">{e.phone || '—'}</Td>
+                    <Td><Badge tone="teal">{ROLE_LABEL_KA[e.role]}</Badge></Td>
+                    <Td>
+                      <div className="inline-flex items-center gap-1">
+                        <Badge tone={status === 'active' ? 'green' : status === 'blocked' ? 'red' : 'slate'}>{STATUS_LABEL_KA[status]}</Badge>
+                        {isBlocked && <Lock size={12} className="text-red-600" />}
+                      </div>
+                    </Td>
+                    <Td className="font-mono text-xs">{formatDateTime(e.lastLoginAt)}</Td>
+                    <Td>
+                      <div className="flex items-center gap-1">
+                        <button title="რედაქტირება" className="p-1.5 rounded hover:bg-slate-100 text-slate-700" onClick={() => openEdit(e)}><Pencil size={14} /></button>
+                        <button title={status === 'blocked' ? 'განბლოკვა' : 'დაბლოკვა'} className="p-1.5 rounded hover:bg-slate-100 text-slate-700" onClick={() => toggleBlock(e)}>
+                          {status === 'blocked' ? <Unlock size={14} /> : <Lock size={14} />}
+                        </button>
+                        <button title="დროებითი პაროლის ხელახლა გაგზავნა" className="p-1.5 rounded hover:bg-slate-100 text-slate-700" onClick={() => resend(e)}><Mail size={14} /></button>
+                        {isAdmin && (
+                          <button title="წაშლა" className="p-1.5 rounded hover:bg-red-50 text-red-600" onClick={() => { setDeleteTarget(e); setDeleteReason(''); }}><Trash2 size={14} /></button>
+                        )}
+                      </div>
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
+        {filtered.length > 0 && (
+          <div className="flex items-center justify-between px-4 py-3 text-sm text-slate-600">
+            <div>სულ: {filtered.length}</div>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>უკან</Button>
+              <span>გვერდი {page} / {totalPages}</span>
+              <Button variant="secondary" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>შემდეგი</Button>
+            </div>
+          </div>
+        )}
       </Card>
+
       {editing && (
-        <Modal title={t('employees')} onClose={() => setEditing(null)}>
+        <Modal title={editing._new ? 'ახალი მომხმარებელი' : 'მომხმარებლის რედაქტირება'} onClose={() => setEditing(null)}>
           <div className="space-y-3">
-            <Field label={t('personal_number')}><Input value={editing.personalNumber} onChange={e => setEditing({ ...editing, personalNumber: e.target.value })} /></Field>
-            <Field label={t('name')}><Input value={editing.fullName} onChange={e => setEditing({ ...editing, fullName: e.target.value })} /></Field>
-            <Field label={t('role')}>
+            {editing._new && (
+              <div className="bg-teal-50 border border-teal-200 text-teal-800 text-xs rounded-md px-3 py-2">
+                დროებითი პაროლი ავტომატურად დაგენერირდება და გაიგზავნება მითითებულ ელფოსტაზე.
+              </div>
+            )}
+            <Field label="პირადი ნომერი *">
+              <Input inputMode="numeric" maxLength={11} value={editing.personalNumber}
+                onChange={e => setEditing({ ...editing, personalNumber: e.target.value.replace(/\D/g, '').slice(0, 11) })} />
+              {errors.personalNumber && <div className="text-xs text-red-600 mt-1">{errors.personalNumber}</div>}
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="სახელი *">
+                <Input maxLength={100} value={editing.firstName ?? ''} onChange={e => setEditing({ ...editing, firstName: e.target.value })} />
+                {errors.firstName && <div className="text-xs text-red-600 mt-1">{errors.firstName}</div>}
+              </Field>
+              <Field label="გვარი *">
+                <Input maxLength={100} value={editing.lastName ?? ''} onChange={e => setEditing({ ...editing, lastName: e.target.value })} />
+                {errors.lastName && <div className="text-xs text-red-600 mt-1">{errors.lastName}</div>}
+              </Field>
+            </div>
+            <Field label="ელფოსტა *">
+              <Input type="email" value={editing.email ?? ''} onChange={e => setEditing({ ...editing, email: e.target.value })} />
+              {errors.email && <div className="text-xs text-red-600 mt-1">{errors.email}</div>}
+            </Field>
+            <Field label="ტელეფონი">
+              <Input value={editing.phone ?? ''} onChange={e => setEditing({ ...editing, phone: e.target.value })} />
+              {errors.phone && <div className="text-xs text-red-600 mt-1">{errors.phone}</div>}
+            </Field>
+            <Field label="როლი *">
               <Select value={editing.role} onChange={e => setEditing({ ...editing, role: e.target.value as Role })}>
-                <option value="specialist">{t('specialist')}</option>
-                <option value="manager">{t('manager')}</option>
-                <option value="director">{t('director')}</option>
-                <option value="administrator">{t('administrator')}</option>
-                <option value="admin">{t('admin')}</option>
+                {allowedRoles(actor.role).map(r => (
+                  <option key={r} value={r}>{ROLE_LABEL_KA[r]}</option>
+                ))}
+              </Select>
+              {errors.role && <div className="text-xs text-red-600 mt-1">{errors.role}</div>}
+            </Field>
+            <Field label="ენა">
+              <Select value={editing.language ?? 'ka'} onChange={e => setEditing({ ...editing, language: e.target.value as 'ka' | 'en' })}>
+                <option value="ka">ქართული</option>
+                <option value="en">English</option>
               </Select>
             </Field>
-            <div className="flex gap-2 pt-2">
-              <Button onClick={save} disabled={busy}>{busy ? 'იტვირთება...' : t('save')}</Button>
-              {!editing._new && api.canDelete(actor.role) && (
-                <Button variant="secondary" onClick={remove} disabled={busy}><Trash2 size={14} /> წაშლა</Button>
-              )}
-              <Button variant="secondary" onClick={() => setEditing(null)}>{t('close')}</Button>
+            {!editing._new && (
+              <Field label="სტატუსი">
+                <Select value={editing.status ?? 'active'} onChange={e => setEditing({ ...editing, status: e.target.value as 'active' | 'inactive' | 'blocked' })}>
+                  <option value="active">აქტიური</option>
+                  <option value="inactive">არააქტიური</option>
+                  <option value="blocked">დაბლოკილი</option>
+                </Select>
+              </Field>
+            )}
+            <div className="flex gap-2 pt-2 justify-end">
+              <Button variant="secondary" onClick={() => setEditing(null)} disabled={busy}>გაუქმება</Button>
+              <Button onClick={save} disabled={busy}>{busy ? 'იტვირთება...' : 'შენახვა'}</Button>
             </div>
           </div>
         </Modal>
       )}
+
+      {deleteTarget && (
+        <Modal title="მომხმარებლის წაშლა" onClose={() => setDeleteTarget(null)}>
+          <div className="space-y-3">
+            <div className="text-sm text-slate-700">დარწმუნებული ხართ რომ გსურთ წაშალოთ <span className="font-medium">{deleteTarget.firstName} {deleteTarget.lastName}</span>?</div>
+            <Field label="წაშლის მიზეზი *">
+              <Input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="მიუთითეთ მიზეზი" />
+            </Field>
+            <div className="flex gap-2 pt-2 justify-end">
+              <Button variant="secondary" onClick={() => setDeleteTarget(null)}>გაუქმება</Button>
+              <Button variant="danger" onClick={confirmDelete}><Trash2 size={14} /> წაშლა</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       <ToastBar toast={toast} />
     </div>
   );

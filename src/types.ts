@@ -1,9 +1,19 @@
 export type Role = 'specialist' | 'manager' | 'director' | 'administrator' | 'admin';
 
+export type UserStatus = 'active' | 'inactive' | 'blocked';
+
 export interface Employee {
   id: string;
   personalNumber: string;
   fullName: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  language?: 'ka' | 'en';
+  status?: UserStatus;
+  lastLoginAt?: string | null;
+  failedLoginAttempts?: number;
   role: Role;
   managerPn?: string;
   active: boolean;

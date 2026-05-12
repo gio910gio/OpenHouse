@@ -2,10 +2,21 @@ import { supabase } from './supabase';
 import type { Employee, Child, RefItem, Tariff, Role } from '../types';
 
 function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): Employee {
+  const firstName = (r.first_name as string) ?? '';
+  const lastName = (r.last_name as string) ?? '';
+  const composed = (firstName || lastName) ? `${firstName} ${lastName}`.trim() : ((r.full_name as string) ?? '');
   return {
     id: r.id as string,
     personalNumber: r.personal_number as string,
-    fullName: (r.full_name as string) ?? '',
+    fullName: composed,
+    firstName,
+    lastName,
+    email: (r.email as string | null) ?? undefined,
+    phone: (r.phone as string | null) ?? undefined,
+    language: ((r.language as string) === 'en' ? 'en' : 'ka'),
+    status: ((r.status as Employee['status']) ?? (r.active ? 'active' : 'inactive')),
+    lastLoginAt: (r.last_login_at as string | null) ?? null,
+    failedLoginAttempts: Number(r.failed_login_attempts ?? 0),
     role: (r.role as Role) ?? 'specialist',
     managerPn: r.manager_id ? pnById.get(r.manager_id as string) : undefined,
     active: !!r.active,
@@ -47,7 +58,7 @@ function mapTariff(r: Record<string, unknown>): Tariff {
 }
 
 export async function getEmployees(): Promise<Employee[]> {
-  const { data, error } = await supabase.from('employees').select('*').order('created_at');
+  const { data, error } = await supabase.from('employees').select('*').is('deleted_at', null).order('created_at');
   if (error) throw error;
   const rows = data ?? [];
   const pnById = new Map<string, string>(rows.map(r => [r.id as string, r.personal_number as string]));
@@ -183,14 +194,34 @@ async function managerIdForPn(pn: string | undefined): Promise<string | null> {
   return data?.id ?? null;
 }
 
+export async function isPnUnique(pn: string, excludeId?: string): Promise<boolean> {
+  const q = supabase.from('employees').select('id').eq('personal_number', pn).is('deleted_at', null).limit(1);
+  const { data, error } = await q;
+  if (error) throw error;
+  return !(data ?? []).some(r => r.id !== excludeId);
+}
+
+export async function isEmailUnique(email: string, excludeId?: string): Promise<boolean> {
+  const { data, error } = await supabase.from('employees').select('id,email').is('deleted_at', null).ilike('email', email);
+  if (error) throw error;
+  return !(data ?? []).some(r => r.id !== excludeId);
+}
+
 export async function createEmployee(e: Employee, actorPn: string) {
   const manager_id = await managerIdForPn(e.managerPn);
+  const fullName = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.fullName;
   const { data, error } = await supabase.from('employees').insert({
     personal_number: e.personalNumber,
-    full_name: e.fullName,
+    full_name: fullName,
+    first_name: e.firstName ?? '',
+    last_name: e.lastName ?? '',
+    email: e.email || null,
+    phone: e.phone || null,
+    language: e.language ?? 'ka',
+    status: e.status ?? 'active',
     role: e.role,
-    active: e.active,
-    must_change_password: e.mustChangePassword,
+    active: (e.status ?? 'active') === 'active',
+    must_change_password: true,
     manager_id,
   }).select().maybeSingle();
   if (error) throw error;
@@ -201,16 +232,57 @@ export async function updateEmployee(e: Employee, actorPn: string) {
   const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', e.id).maybeSingle();
   if (eOld) throw eOld;
   const manager_id = await managerIdForPn(e.managerPn);
+  const fullName = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.fullName;
+  const status = e.status ?? 'active';
   const { error } = await supabase.from('employees').update({
     personal_number: e.personalNumber,
-    full_name: e.fullName,
+    full_name: fullName,
+    first_name: e.firstName ?? '',
+    last_name: e.lastName ?? '',
+    email: e.email || null,
+    phone: e.phone || null,
+    language: e.language ?? 'ka',
+    status,
     role: e.role,
-    active: e.active,
+    active: status === 'active',
     must_change_password: e.mustChangePassword,
     manager_id,
   }).eq('id', e.id);
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update', entity: 'employees', entityId: e.id, oldValue: old, newValue: e });
+}
+
+export async function toggleEmployeeBlock(id: string, block: boolean, actorPn: string) {
+  const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
+  if (eOld) throw eOld;
+  const newStatus = block ? 'blocked' : 'active';
+  const { error } = await supabase.from('employees').update({
+    status: newStatus,
+    active: newStatus === 'active',
+    failed_login_attempts: block ? (old?.failed_login_attempts ?? 0) : 0,
+  }).eq('id', id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: block ? 'block' : 'unblock', entity: 'employees', entityId: id, oldValue: old, newValue: { status: newStatus } });
+}
+
+export async function resendTempPassword(id: string, actorPn: string) {
+  // TODO: integrate with real email delivery / password reset flow.
+  const { error } = await supabase.from('employees').update({ must_change_password: true }).eq('id', id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'resend_temp_password', entity: 'employees', entityId: id });
+}
+
+export async function softDeleteEmployee(id: string, reason: string, actorPn: string) {
+  const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
+  if (eOld) throw eOld;
+  const { error } = await supabase.from('employees').update({
+    deleted_at: new Date().toISOString(),
+    delete_reason: reason,
+    active: false,
+    status: 'inactive',
+  }).eq('id', id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'soft_delete', entity: 'employees', entityId: id, oldValue: old, newValue: { reason } });
 }
 
 export async function canDeleteEmployee(pn: string): Promise<{ ok: boolean; reason?: string }> {
