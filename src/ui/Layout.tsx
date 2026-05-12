@@ -87,13 +87,13 @@ export function Layout({ current, onNavigate, children }: { current: NavKey; onN
     .filter(g => g.items.length > 0);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      <aside className={`${open ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:static inset-y-0 left-0 z-30 w-64 bg-slate-900 text-slate-100 transition-transform flex flex-col`}>
+    <div className="h-screen overflow-hidden bg-slate-50 flex">
+      <aside className={`${open ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:static inset-y-0 left-0 z-30 w-64 h-screen bg-slate-900 text-slate-100 transition-transform flex flex-col sidebar-hide-scroll overflow-y-auto`}>
         <div className="px-5 py-5 border-b border-slate-800">
           <div className="font-semibold text-lg">Open House</div>
           <div className="text-xs text-slate-400 mt-0.5">{t('app_title')}</div>
         </div>
-        <nav className="flex-1 overflow-y-auto py-2">
+        <nav className="flex-1 py-2">
           {visibleGroups.map(g => (
             <div key={g.title} className="mb-2">
               <div className="px-5 pt-3 pb-1 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{g.title}</div>
@@ -117,7 +117,7 @@ export function Layout({ current, onNavigate, children }: { current: NavKey; onN
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
         <header className="h-16 bg-white border-b border-slate-200 flex items-center px-4 lg:px-8 gap-3 sticky top-0 z-20">
           <button className="lg:hidden" onClick={() => setOpen(!open)}><Menu size={22} /></button>
           <div className="flex-1" />
@@ -175,7 +175,7 @@ export function Layout({ current, onNavigate, children }: { current: NavKey; onN
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-8 overflow-auto">{children}</main>
+        <main className="flex-1 p-4 lg:p-8">{children}</main>
       </div>
     </div>
   );

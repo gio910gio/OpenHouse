@@ -1,3 +1,11 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+.sidebar-hide-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sidebar-hide-scroll::-webkit-scrollbar {
+  display: none;
+}
