@@ -72,7 +72,7 @@ export function visibleKeysForRole(role: Role): NavKey[] {
 export function Layout({ current, onNavigate, children }: { current: NavKey; onNavigate: (k: NavKey) => void; children: ReactNode }) {
   const t = useT();
   const { lang, setLang } = useLang();
-  const { currentUserPn, employees, logout, notifications, markNotificationRead, setAs, previewRole, setPreviewRole } = useStore();
+  const { currentUserPn, employees, logout, notifications, markNotificationRead, setAs, previewRole } = useStore();
   const user = employees.find(e => e.personalNumber === currentUserPn)!;
 
   const effectiveRole: Role = previewRole;
@@ -111,22 +111,9 @@ export function Layout({ current, onNavigate, children }: { current: NavKey; onN
             </div>
           ))}
         </nav>
-        <div className="px-5 py-3 border-t border-slate-800 text-xs text-slate-400 space-y-2">
-          <div>
-            <div className="truncate">{user.fullName}</div>
-            <div>{t(user.role)}</div>
-          </div>
-          <div>
-            <div className="text-[10px] uppercase text-slate-500 mb-1">ტესტ რეჟიმი — როლი:</div>
-            <select value={effectiveRole} onChange={e => setPreviewRole(e.target.value as Role)}
-              className="w-full text-xs px-2 py-1.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-              <option value="admin">ადმინი</option>
-              <option value="administrator">ადმინისტრატორი</option>
-              <option value="director">დირექტორი</option>
-              <option value="manager">მენეჯერი</option>
-              <option value="specialist">სპეციალისტი</option>
-            </select>
-          </div>
+        <div className="px-5 py-3 border-t border-slate-800 text-xs text-slate-400">
+          <div className="truncate">{user.fullName}</div>
+          <div>{t(user.role)}</div>
         </div>
       </aside>
 
@@ -136,7 +123,7 @@ export function Layout({ current, onNavigate, children }: { current: NavKey; onN
           <div className="flex-1" />
 
           <select value={currentUserPn ?? ''} onChange={(e) => setAs(e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 rounded bg-slate-50 text-slate-700 hidden md:block">
+            className="text-xs px-2 py-1.5 border border-slate-200 rounded bg-slate-50 text-slate-700">
             {employees.map(e => <option key={e.id} value={e.personalNumber}>{e.fullName} — {t(e.role)}</option>)}
           </select>
 

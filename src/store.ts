@@ -98,11 +98,14 @@ export const useStore = create<State>((set, get) => ({
   login: (pn) => {
     const emp = get().employees.find(e => e.personalNumber === pn && e.active);
     if (!emp) return false;
-    set({ currentUserPn: pn });
+    set({ currentUserPn: pn, previewRole: emp.role });
     return true;
   },
   logout: () => set({ currentUserPn: null }),
-  setAs: (pn) => set({ currentUserPn: pn }),
+  setAs: (pn) => {
+    const emp = get().employees.find(e => e.personalNumber === pn);
+    set({ currentUserPn: pn, previewRole: (emp?.role ?? get().previewRole) });
+  },
 
   addAudit: (a) => set(s => ({
     audit: [{ ...a, id: uid(), createdAt: new Date().toISOString() }, ...s.audit],
