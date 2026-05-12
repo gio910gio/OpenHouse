@@ -5,6 +5,7 @@ import { Login } from './screens/Login';
 import { Layout, NavKey } from './ui/Layout';
 import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
+import { EmployeesHr } from './screens/EmployeesHr';
 import { ManagerPlans, SpecialistReport, PreviousMonthCopy } from './screens/PlanReport';
 import { Comparison, Corrections, MonthClosing, MonthlyReport, Payroll } from './screens/Workflow';
 import {
@@ -29,7 +30,7 @@ function App() {
   const content = (() => {
     switch (nav) {
       case 'dashboard': return <Dashboard />;
-      case 'employees': return <Employees />;
+      case 'employees': return <EmployeesHr />;
       case 'children': return <Children />;
       case 'users': return <Employees />;
       case 'reference': return <ReferenceData />;

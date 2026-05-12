@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { Employee, Child, RefItem, Tariff, Role } from '../types';
+import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion } from '../types';
 
 function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): Employee {
   const firstName = (r.first_name as string) ?? '';
@@ -21,6 +21,16 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
     managerPn: r.manager_id ? pnById.get(r.manager_id as string) : undefined,
     active: !!r.active,
     mustChangePassword: !!r.must_change_password,
+    hireDate: (r.hire_date as string | null) ?? null,
+    leaveDate: (r.leave_date as string | null) ?? null,
+    accountStatus: ((r.account_status as Employee['accountStatus']) ?? 'active'),
+    pensionEnrolled: !!r.pension_enrolled,
+    iban: (r.iban as string | null) ?? null,
+    pendingRole: ((r.pending_role as Role | null) ?? null),
+    statusChangeEffective: (r.status_change_effective as string | null) ?? null,
+    hasFixedSalary: !!r.has_fixed_salary,
+    hasPerVisit: r.has_per_visit === undefined ? true : !!r.has_per_visit,
+    hasBonus: !!r.has_bonus,
   };
 }
 
@@ -527,4 +537,82 @@ export async function deleteTariff(t: Tariff, actorPn: string) {
   const { error } = await supabase.from('tariffs').delete().eq('id', t.id);
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'delete', entity: 'tariffs', entityId: t.id, oldValue: t });
+}
+
+// ---------- employees HR ----------
+
+export async function updateEmployeeHr(id: string, patch: {
+  hireDate?: string | null;
+  leaveDate?: string | null;
+  accountStatus?: 'active' | 'notice_period' | 'inactive';
+  pensionEnrolled?: boolean;
+  iban?: string | null;
+  pendingRole?: Role | null;
+  statusChangeEffective?: string | null;
+  hasFixedSalary?: boolean;
+  hasPerVisit?: boolean;
+  hasBonus?: boolean;
+}, actorPn: string) {
+  const row: Record<string, unknown> = {};
+  if ('hireDate' in patch) row.hire_date = patch.hireDate ?? null;
+  if ('leaveDate' in patch) row.leave_date = patch.leaveDate ?? null;
+  if ('accountStatus' in patch) row.account_status = patch.accountStatus;
+  if ('pensionEnrolled' in patch) row.pension_enrolled = !!patch.pensionEnrolled;
+  if ('iban' in patch) row.iban = patch.iban ?? null;
+  if ('pendingRole' in patch) row.pending_role = patch.pendingRole ?? null;
+  if ('statusChangeEffective' in patch) row.status_change_effective = patch.statusChangeEffective ?? null;
+  if ('hasFixedSalary' in patch) row.has_fixed_salary = !!patch.hasFixedSalary;
+  if ('hasPerVisit' in patch) row.has_per_visit = !!patch.hasPerVisit;
+  if ('hasBonus' in patch) row.has_bonus = !!patch.hasBonus;
+  const { error } = await supabase.from('employees').update(row).eq('id', id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'update_hr', entity: 'employees', entityId: id, newValue: row });
+}
+
+function mapFsv(r: Record<string, unknown>): FixedSalaryVersion {
+  return {
+    id: r.id as string,
+    employeeId: r.employee_id as string,
+    amount: Number(r.amount ?? 0),
+    validFrom: r.valid_from as string,
+    validTo: (r.valid_to as string | null) ?? null,
+    comment: (r.comment as string) ?? '',
+    createdBy: (r.created_by as string | null) ?? null,
+    createdAt: r.created_at as string,
+  };
+}
+
+export async function getFixedSalaryHistory(employeeId: string): Promise<FixedSalaryVersion[]> {
+  const { data, error } = await supabase.from('employee_fixed_salary_versions')
+    .select('*').eq('employee_id', employeeId).order('valid_from', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map(mapFsv);
+}
+
+export async function addFixedSalaryVersion(args: {
+  employeeId: string; amount: number; validFrom: string; comment: string;
+}, actorPn: string) {
+  const { data: current, error: eCur } = await supabase
+    .from('employee_fixed_salary_versions')
+    .select('*').eq('employee_id', args.employeeId).is('valid_to', null);
+  if (eCur) throw eCur;
+  const priorDay = new Date(args.validFrom);
+  priorDay.setDate(priorDay.getDate() - 1);
+  const priorDayIso = priorDay.toISOString().slice(0, 10);
+  for (const row of current ?? []) {
+    const { error: eUp } = await supabase.from('employee_fixed_salary_versions')
+      .update({ valid_to: priorDayIso }).eq('id', row.id as string);
+    if (eUp) throw eUp;
+  }
+  const { data: actor } = await supabase.from('employees').select('id').eq('personal_number', actorPn).maybeSingle();
+  const { error } = await supabase.from('employee_fixed_salary_versions').insert({
+    employee_id: args.employeeId,
+    amount: args.amount,
+    valid_from: args.validFrom,
+    comment: args.comment,
+    created_by: actor?.id ?? null,
+  });
+  if (error) throw error;
+  await supabase.from('employees').update({ has_fixed_salary: true }).eq('id', args.employeeId);
+  await createAuditLog({ actorPn, action: 'add_fixed_salary', entity: 'employees', entityId: args.employeeId, newValue: args });
 }

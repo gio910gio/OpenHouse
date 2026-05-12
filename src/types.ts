@@ -18,6 +18,27 @@ export interface Employee {
   managerPn?: string;
   active: boolean;
   mustChangePassword: boolean;
+  hireDate?: string | null;
+  leaveDate?: string | null;
+  accountStatus?: 'active' | 'notice_period' | 'inactive';
+  pensionEnrolled?: boolean;
+  iban?: string | null;
+  pendingRole?: Role | null;
+  statusChangeEffective?: string | null;
+  hasFixedSalary?: boolean;
+  hasPerVisit?: boolean;
+  hasBonus?: boolean;
+}
+
+export interface FixedSalaryVersion {
+  id: string;
+  employeeId: string;
+  amount: number;
+  validFrom: string;
+  validTo?: string | null;
+  comment: string;
+  createdBy?: string | null;
+  createdAt: string;
 }
 
 export interface Child {
