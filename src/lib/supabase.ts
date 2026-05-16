@@ -3,11 +3,19 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase environment variables');
-}
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+type SupabaseClient = ReturnType<typeof createClient>;
+
+const unconfiguredSupabase = {
+  from() {
+    throw new Error('Supabase is not configured. Demo mode uses local seed data only.');
+  },
+} as unknown as SupabaseClient;
+
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : unconfiguredSupabase;
 
 export async function testConnection(): Promise<{ ok: boolean; table: string; count: number | null; error?: string }> {
   const { count, error } = await supabase

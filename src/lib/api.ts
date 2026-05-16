@@ -1,10 +1,25 @@
 import { supabase } from './supabase';
 import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion } from '../types';
 
+export function splitFullName(fullName: string): { first: string; last: string } {
+  const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { first: '', last: '' };
+  if (parts.length === 1) return { first: parts[0], last: '' };
+  return { first: parts[0], last: parts.slice(1).join(' ') };
+}
+
 function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): Employee {
-  const firstName = (r.first_name as string) ?? '';
-  const lastName = (r.last_name as string) ?? '';
-  const composed = (firstName || lastName) ? `${firstName} ${lastName}`.trim() : ((r.full_name as string) ?? '');
+  const dbFirst = (r.first_name as string | null) ?? '';
+  const dbLast = (r.last_name as string | null) ?? '';
+  const dbFull = (r.full_name as string | null) ?? '';
+  let firstName = dbFirst;
+  let lastName = dbLast;
+  if (!firstName && !lastName && dbFull) {
+    const split = splitFullName(dbFull);
+    firstName = split.first;
+    lastName = split.last;
+  }
+  const composed = (firstName || lastName) ? `${firstName} ${lastName}`.trim() : dbFull;
   return {
     id: r.id as string,
     personalNumber: r.personal_number as string,

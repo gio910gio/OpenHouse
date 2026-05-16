@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Building2 } from 'lucide-react';
 import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Button, Input } from '../ui/primitives';
@@ -23,9 +22,7 @@ export function Login() {
       <div className="w-full max-w-md">
         <div className="bg-white rounded-2xl shadow-xl p-8">
           <div className="flex items-center gap-3 mb-8">
-            <div className="w-11 h-11 bg-teal-700 rounded-lg flex items-center justify-center">
-              <Building2 className="text-white" size={22} />
-            </div>
+            <img src="/logo.png" alt="Open House" className="w-11 h-11 object-cover rounded-full" />
             <div>
               <div className="font-semibold text-slate-900">Open House</div>
               <div className="text-xs text-slate-500">{t('app_title')}</div>

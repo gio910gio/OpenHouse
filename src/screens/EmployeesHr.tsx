@@ -4,9 +4,15 @@ import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } 
 import type { Employee, Role, FixedSalaryVersion, Tariff } from '../types';
 import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Search } from 'lucide-react';
 import * as api from '../lib/api';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { Modal, Field } from './BasicScreens';
 
 type Toast = { kind: 'ok' | 'err'; text: string } | null;
+
+function effectiveName(e: { firstName?: string; lastName?: string; fullName?: string }): { first: string; last: string } {
+  if (e.firstName || e.lastName) return { first: e.firstName ?? '', last: e.lastName ?? '' };
+  return api.splitFullName(e.fullName ?? '');
+}
 
 const ROLE_LABEL: Record<Role, string> = {
   specialist: 'სპეციალისტი',
@@ -104,10 +110,12 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return employees.filter(e => {
+      const eff = effectiveName(e);
       if (q && !(
         e.personalNumber.toLowerCase().includes(q) ||
-        (e.firstName ?? '').toLowerCase().includes(q) ||
-        (e.lastName ?? '').toLowerCase().includes(q)
+        eff.first.toLowerCase().includes(q) ||
+        eff.last.toLowerCase().includes(q) ||
+        (e.fullName ?? '').toLowerCase().includes(q)
       )) return false;
       if (roleFilter && e.role !== roleFilter) return false;
       const acct = (e.accountStatus ?? (e.active ? 'active' : 'inactive')) as AcctStatus;
@@ -175,11 +183,12 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
             <tbody>
               {rows.map(e => {
                 const acct = (e.accountStatus ?? (e.active ? 'active' : 'inactive')) as AcctStatus;
+                const eff = effectiveName(e);
                 return (
                   <tr key={e.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => onOpen(e.id)}>
                     <Td className="font-mono text-xs">{e.personalNumber}</Td>
-                    <Td>{e.firstName || '—'}</Td>
-                    <Td>{e.lastName || '—'}</Td>
+                    <Td>{e.firstName || eff.first || '—'}</Td>
+                    <Td>{e.lastName || eff.last || '—'}</Td>
                     <Td><Badge tone="teal">{ROLE_LABEL[e.role]}</Badge></Td>
                     <Td>
                       <div className="inline-flex items-center gap-2">
@@ -212,7 +221,11 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
 type Tab = 'basic' | 'comp' | 'tariffs' | 'visits' | 'payroll';
 
 function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
-  const { employees, tariffs, reports, payroll, loadBasics } = useStore();
+  const {
+    employees, tariffs, reports, payroll, loadBasics,
+    upsertEmployee, addAudit,
+    employmentPeriods, closeEmploymentPeriod, openEmploymentPeriod,
+  } = useStore();
   const actor = useActor();
   const emp = employees.find(e => e.id === id);
   const [tab, setTab] = useState<Tab>('basic');
@@ -238,6 +251,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   }
 
   const acct = (emp.accountStatus ?? (emp.active ? 'active' : 'inactive')) as AcctStatus;
+  const empEff = effectiveName(emp);
   const canEditThis = canEdit(actor.role) || (actor.role === 'specialist' && actor.pn === emp.personalNumber);
 
   const savePatch = async (patch: Parameters<typeof api.updateEmployeeHr>[1]) => {
@@ -250,11 +264,55 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
     }
   };
 
+  // Persist an HR change. Updates the local store immediately (so demo mode works
+  // and acts as an optimistic update in connected mode), records a local audit
+  // entry, and best-effort persists to Supabase if the project is configured.
+  // The same employee record is mutated — no new employee is ever created, so
+  // the original id and historical relations are preserved.
+  const persistHrChange = async (
+    patch: Parameters<typeof api.updateEmployeeHr>[1],
+    derived: Partial<typeof emp>,
+    action: string,
+    details: Record<string, unknown> = {},
+  ) => {
+    upsertEmployee({ ...emp, ...derived });
+    addAudit({ actorPn: actor.pn, action, entity: 'employees', entityId: emp.id, details });
+    if (!isSupabaseConfigured) return;
+    try {
+      await api.updateEmployeeHr(emp.id, patch, actor.pn);
+      await loadBasics();
+    } catch (e) {
+      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+    }
+  };
+
   const reactivate = async () => {
     if (!canReactivate(actor.role)) return;
     if (!confirm('გნებავთ ხელახლა გააქტიუროთ თანამშრომელი?')) return;
-    await savePatch({ leaveDate: null, accountStatus: 'active' });
-    notify('ok', 'თანამშრომელი ხედავს თავის ისტორიულ მონაცემებს. არააქტიური პერიოდის ჩანაწერები მისთვის არ ჩანს.');
+    const today = new Date().toISOString().slice(0, 10);
+    await persistHrChange(
+      { leaveDate: null, accountStatus: 'active', pendingRole: null, statusChangeEffective: null },
+      {
+        leaveDate: null,
+        accountStatus: 'active',
+        pendingRole: null,
+        statusChangeEffective: null,
+        status: 'active',
+        active: true,
+      },
+      'reactivate',
+      {
+        previousAccountStatus: emp.accountStatus ?? null,
+        previousLeaveDate: emp.leaveDate ?? null,
+        newPeriodStart: today,
+      },
+    );
+    // ახალი ღია პერიოდი იგივე employee_id-ით; ახალი employee არ იქმნება
+    openEmploymentPeriod(emp.id, today);
+    notify(
+      'ok',
+      'თანამშრომელი ხელახლა გააქტიურდა იგივე ID-ით. ისტორიული მონაცემები შენარჩუნებულია; არააქტიური პერიოდის ჩანაწერები მისთვის არ ჩანს.',
+    );
   };
 
   const empTariffs = tariffs.filter(t => t.personalNumber === emp.personalNumber);
@@ -286,10 +344,10 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
 
       <div className="bg-white border border-slate-200 rounded-lg p-5 mb-4 flex flex-wrap items-center gap-3">
         <div className="w-12 h-12 rounded-full bg-teal-700 text-white flex items-center justify-center font-medium">
-          {(emp.firstName ?? emp.fullName ?? '?').charAt(0)}
+          {((emp.firstName || empEff.first) || emp.fullName || '?').charAt(0)}
         </div>
         <div className="flex-1 min-w-[200px]">
-          <div className="text-lg font-semibold text-slate-900">{emp.firstName} {emp.lastName}</div>
+          <div className="text-lg font-semibold text-slate-900">{(emp.firstName || empEff.first)} {(emp.lastName || empEff.last)}</div>
           <div className="flex items-center gap-2 mt-1">
             <Badge tone="teal">{ROLE_LABEL[emp.role]}</Badge>
             <Badge tone={STATUS_TONE[acct]}>{STATUS_LABEL[acct]}</Badge>
@@ -327,14 +385,15 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       </div>
 
       {tab === 'basic' && (
-        <Card className="p-5 space-y-3 max-w-3xl">
+        <div className="space-y-4 max-w-3xl">
+        <Card className="p-5 space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <Field label="პ/ნ"><Input value={emp.personalNumber} disabled /></Field>
             <Field label="ელფოსტა">
               <Input value={emp.email ?? ''} onChange={e => savePatch({} as never)} disabled />
             </Field>
-            <Field label="სახელი"><Input value={emp.firstName ?? ''} disabled /></Field>
-            <Field label="გვარი"><Input value={emp.lastName ?? ''} disabled /></Field>
+            <Field label="სახელი"><Input value={emp.firstName || empEff.first} disabled /></Field>
+            <Field label="გვარი"><Input value={emp.lastName || empEff.last} disabled /></Field>
             <Field label="ტელეფონი"><Input value={emp.phone ?? ''} disabled /></Field>
             <Field label="როლი">
               <Select value={emp.role} disabled={!canChangeRole(actor.role) || !!emp.pendingRole}
@@ -369,6 +428,40 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
             </label>
           </div>
         </Card>
+
+        <Card>
+          <div className="px-5 py-3 border-b border-slate-200 font-medium text-slate-700">
+            მუშაობის პერიოდები
+          </div>
+          {(() => {
+            const periods = employmentPeriods
+              .filter(p => p.employeeId === emp.id)
+              .slice()
+              .sort((a, b) => (a.startDate < b.startDate ? 1 : -1));
+            if (periods.length === 0) return <Empty text="პერიოდი არ მოიძებნა" />;
+            return (
+              <Table>
+                <thead><tr><Th>დაწყება</Th><Th>დასრულება</Th><Th>სტატუსი</Th><Th>დახურა</Th><Th>მიზეზი</Th></tr></thead>
+                <tbody>
+                  {periods.map(p => (
+                    <tr key={p.id}>
+                      <Td className="font-mono text-xs">{p.startDate}</Td>
+                      <Td className="font-mono text-xs">{p.endDate ?? '…'}</Td>
+                      <Td>
+                        {p.endDate === null
+                          ? <Badge tone="green">მიმდინარე</Badge>
+                          : <Badge tone="slate">დახურული</Badge>}
+                      </Td>
+                      <Td className="font-mono text-xs">{p.closedBy ?? '—'}</Td>
+                      <Td className="text-slate-600">{p.reason ?? '—'}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            );
+          })()}
+        </Card>
+        </div>
       )}
 
       {tab === 'comp' && (
@@ -488,7 +581,15 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
 
       {leaveModal && (
         <LeaveModal onClose={() => setLeaveModal(false)} onSave={async (date) => {
-          await savePatch({ leaveDate: date, accountStatus: 'notice_period' });
+          await persistHrChange(
+            { leaveDate: date, accountStatus: 'notice_period' },
+            { leaveDate: date, accountStatus: 'notice_period' },
+            'set_leave_date',
+            { leaveDate: date },
+          );
+          // მიმდინარე ღია პერიოდი იხურება იმავე leave date-ით
+          closeEmploymentPeriod(emp.id, date, actor.pn);
+          notify('ok', 'წამოსვლის თარიღი დაფიქსირდა და მიმდინარე პერიოდი დაიხურა');
           setLeaveModal(false);
         }} />
       )}

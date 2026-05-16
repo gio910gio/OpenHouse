@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { LangContext, Lang } from './i18n';
 import { useStore } from './store';
 import { Login } from './screens/Login';
+import { Landing } from './screens/Landing';
+import { ParentLogin } from './screens/ParentLogin';
+import { ParentDashboard } from './screens/ParentDashboard';
 import { Layout, NavKey } from './ui/Layout';
 import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
@@ -13,9 +16,21 @@ import {
   MonthCloseHistory, FilesHistory, Packages, ChildrenBalances, MyPayroll,
 } from './screens/Placeholders';
 
+type PublicView = 'landing' | 'login' | 'parent-login' | 'parent-dashboard';
+
+const pathToView = (path: string): PublicView => {
+  if (path === '/login') return 'login';
+  if (path === '/parent-login') return 'parent-login';
+  if (path === '/parent-dashboard') return 'parent-dashboard';
+  return 'landing';
+};
+
 function App() {
   const [lang, setLang] = useState<Lang>('ka');
   const [nav, setNav] = useState<NavKey>('dashboard');
+  const [view, setView] = useState<PublicView>(
+    typeof window !== 'undefined' ? pathToView(window.location.pathname) : 'landing'
+  );
   const currentUserPn = useStore(s => s.currentUserPn);
   const basicsStatus = useStore(s => s.basicsStatus);
   const basicsError = useStore(s => s.basicsError);
@@ -26,6 +41,20 @@ function App() {
       loadBasics();
     }
   }, [basicsStatus, loadBasics]);
+
+  const navigate = (path: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setView(pathToView(path));
+  };
+
+  // Sync browser back/forward with the public view.
+  useEffect(() => {
+    const onPop = () => setView(pathToView(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const content = (() => {
     switch (nav) {
@@ -78,7 +107,21 @@ function App() {
   const gate = () => {
     if (basicsStatus === 'loading' || basicsStatus === 'idle') return loadingSplash;
     if (basicsStatus === 'error') return errorSplash;
-    return !currentUserPn ? <Login /> : <Layout current={nav} onNavigate={setNav}>{content}</Layout>;
+    if (currentUserPn) return <Layout current={nav} onNavigate={setNav}>{content}</Layout>;
+    if (view === 'login') return <Login />;
+    if (view === 'parent-login') {
+      return <ParentLogin
+        onBackToHome={() => navigate('/')}
+        onSuccess={() => navigate('/parent-dashboard')}
+      />;
+    }
+    if (view === 'parent-dashboard') {
+      return <ParentDashboard onLogout={() => navigate('/')} />;
+    }
+    return <Landing
+      onGoToLogin={() => navigate('/login')}
+      onGoToParentLogin={() => navigate('/parent-login')}
+    />;
   };
 
   return (

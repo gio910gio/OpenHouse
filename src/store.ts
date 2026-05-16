@@ -1,14 +1,16 @@
 import { create } from 'zustand';
 import type {
   Employee, Child, RefItem, Tariff, MonthlyPlan, Report, Deviation,
-  PayrollEntry, MonthClosing, AuditEntry, Notification, DeviationKind
+  PayrollEntry, MonthClosing, AuditEntry, Notification, DeviationKind,
+  EmployeeEmploymentPeriod,
 } from './types';
 import {
   seedEmployees, seedChildren, seedPrograms, seedFunders, seedStatuses,
   seedTariffs, seedPlans, seedReports, seedDeviations, seedPayroll,
-  seedClosings, seedAudit, seedNotifications,
+  seedClosings, seedAudit, seedNotifications, seedEmploymentPeriods,
 } from './seed';
 import { loadBasics as loadBasicsFromDb } from './lib/api';
+import { isSupabaseConfigured } from './lib/supabase';
 
 interface State {
   currentUserPn: string | null;
@@ -29,8 +31,11 @@ interface State {
   closings: MonthClosing[];
   audit: AuditEntry[];
   notifications: Notification[];
+  employmentPeriods: EmployeeEmploymentPeriod[];
 
   loadBasics: () => Promise<void>;
+  closeEmploymentPeriod: (employeeId: string, endDate: string, byPn: string, reason?: string) => void;
+  openEmploymentPeriod: (employeeId: string, startDate: string) => void;
   login: (pn: string) => boolean;
   logout: () => void;
   setAs: (pn: string) => void;
@@ -41,6 +46,7 @@ interface State {
 
   upsertEmployee: (e: Employee) => void;
   upsertChild: (c: Child) => void;
+  setChildren: (list: Child[]) => void;
   upsertRef: (kind: 'programs' | 'funders' | 'statuses', r: RefItem) => void;
   upsertTariff: (t: Tariff) => void;
 
@@ -75,9 +81,37 @@ export const useStore = create<State>((set, get) => ({
   closings: seedClosings,
   audit: seedAudit,
   notifications: seedNotifications,
+  employmentPeriods: seedEmploymentPeriods,
+
+  // Closes the current open period (endDate=null) for the given employee.
+  // If no open period exists, this is a no-op — we never create a new employee.
+  closeEmploymentPeriod: (employeeId, endDate, byPn, reason) => set(s => {
+    const idx = s.employmentPeriods.findIndex(p => p.employeeId === employeeId && p.endDate === null);
+    if (idx === -1) return {};
+    const next = [...s.employmentPeriods];
+    next[idx] = { ...next[idx], endDate, closedBy: byPn, reason: reason ?? next[idx].reason };
+    return { employmentPeriods: next };
+  }),
+
+  // Opens a new period (endDate=null) with the SAME employeeId.
+  // If an open period already exists for this employee, no new one is created.
+  openEmploymentPeriod: (employeeId, startDate) => set(s => {
+    const hasOpen = s.employmentPeriods.some(p => p.employeeId === employeeId && p.endDate === null);
+    if (hasOpen) return {};
+    return {
+      employmentPeriods: [
+        ...s.employmentPeriods,
+        { id: uid(), employeeId, startDate, endDate: null },
+      ],
+    };
+  }),
 
   loadBasics: async () => {
     set({ basicsStatus: 'loading', basicsError: null });
+    if (!isSupabaseConfigured) {
+      set({ basicsStatus: 'ready' });
+      return;
+    }
     try {
       const data = await loadBasicsFromDb();
       set({
@@ -123,6 +157,7 @@ export const useStore = create<State>((set, get) => ({
   upsertChild: (c) => set(s => ({
     children: s.children.some(x => x.id === c.id) ? s.children.map(x => x.id === c.id ? c : x) : [...s.children, c],
   })),
+  setChildren: (list) => set({ children: list }),
   upsertRef: (kind, r) => set(s => ({
     [kind]: s[kind].some(x => x.id === r.id) ? s[kind].map(x => x.id === r.id ? r : x) : [...s[kind], r],
   } as Partial<State>)),

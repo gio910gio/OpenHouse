@@ -30,6 +30,15 @@ export interface Employee {
   hasBonus?: boolean;
 }
 
+export interface EmployeeEmploymentPeriod {
+  id: string;
+  employeeId: string;
+  startDate: string;        // ISO date (YYYY-MM-DD)
+  endDate: string | null;   // null = მიმდინარე ღია პერიოდი
+  reason?: string;
+  closedBy?: string | null; // actor pn that closed this period
+}
+
 export interface FixedSalaryVersion {
   id: string;
   employeeId: string;
@@ -45,7 +54,16 @@ export interface Child {
   id: string;
   personalNumber: string;
   fullName: string;
+  firstName?: string;
+  lastName?: string;
   birthDate?: string;
+  parentName?: string;
+  phone?: string;
+  address?: string;
+  note?: string;
+  lastVisitDate?: string | null;
+  isForeigner?: boolean;
+  computedStatus?: 'active' | 'inactive' | 'closed';
   active: boolean;
 }
 
