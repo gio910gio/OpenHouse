@@ -4,12 +4,7 @@ import type {
   PayrollEntry, MonthClosing, AuditEntry, Notification, DeviationKind,
   EmployeeEmploymentPeriod,
 } from './types';
-import {
-  seedEmployees, seedChildren, seedPrograms, seedFunders, seedStatuses,
-  seedTariffs, seedPlans, seedReports, seedDeviations, seedPayroll,
-  seedClosings, seedAudit, seedNotifications, seedEmploymentPeriods,
-} from './seed';
-import { loadBasics as loadBasicsFromDb } from './lib/api';
+import { getEmployees, loadBasics as loadBasicsFromDb, loadWorkflowData } from './lib/api';
 import { isSupabaseConfigured } from './lib/supabase';
 
 interface State {
@@ -23,6 +18,7 @@ interface State {
   programs: RefItem[];
   funders: RefItem[];
   statuses: RefItem[];
+  visitTimes: RefItem[];
   tariffs: Tariff[];
   plans: MonthlyPlan[];
   reports: Report[];
@@ -62,26 +58,44 @@ interface State {
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
 
+function formatError(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object') {
+    const e = err as Record<string, unknown>;
+    const parts = [e.message, e.details, e.hint, e.code]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+    if (parts.length > 0) return parts.join(' | ');
+
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return 'Unknown error';
+    }
+  }
+  return String(err);
+}
+
 export const useStore = create<State>((set, get) => ({
   currentUserPn: null,
   previewRole: 'admin',
   setPreviewRole: (r) => set({ previewRole: r }),
   basicsStatus: 'idle',
   basicsError: null,
-  employees: seedEmployees,
-  children: seedChildren,
-  programs: seedPrograms,
-  funders: seedFunders,
-  statuses: seedStatuses,
-  tariffs: seedTariffs,
-  plans: seedPlans,
-  reports: seedReports,
-  deviations: seedDeviations,
-  payroll: seedPayroll,
-  closings: seedClosings,
-  audit: seedAudit,
-  notifications: seedNotifications,
-  employmentPeriods: seedEmploymentPeriods,
+  employees: [],
+  children: [],
+  programs: [],
+  funders: [],
+  statuses: [],
+  visitTimes: [],
+  tariffs: [],
+  plans: [],
+  reports: [],
+  deviations: [],
+  payroll: [],
+  closings: [],
+  audit: [],
+  notifications: [],
+  employmentPeriods: [],
 
   // Closes the current open period (endDate=null) for the given employee.
   // If no open period exists, this is a no-op — we never create a new employee.
@@ -109,30 +123,48 @@ export const useStore = create<State>((set, get) => ({
   loadBasics: async () => {
     set({ basicsStatus: 'loading', basicsError: null });
     if (!isSupabaseConfigured) {
-      set({ basicsStatus: 'ready' });
+      set({
+        basicsStatus: 'error',
+        basicsError: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.',
+      });
       return;
     }
     try {
-      const data = await loadBasicsFromDb();
+      const employees = await getEmployees();
       set({
+        employees,
+        basicsStatus: 'ready',
+      });
+
+      loadBasicsFromDb().then(data => set({
         employees: data.employees,
         children: data.children,
         programs: data.programs,
         funders: data.funders,
         statuses: data.statuses,
+        visitTimes: data.visitTimes,
         tariffs: data.tariffs,
-        basicsStatus: 'ready',
-      });
+      })).catch(err => set({ basicsError: formatError(err) }));
+
+      loadWorkflowData().then(data => set({
+        plans: data.plans,
+        reports: data.reports,
+      })).catch(err => set({ basicsError: formatError(err) }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      set({ basicsStatus: 'error', basicsError: msg });
+      set({ basicsStatus: 'error', basicsError: formatError(err) });
     }
   },
 
   login: (pn) => {
-    const emp = get().employees.find(e => e.personalNumber === pn && e.active);
+    const cleanPn = pn.trim();
+    const emp = get().employees.find(e =>
+      e.personalNumber === cleanPn &&
+      e.active &&
+      !e.manualDisabled &&
+      !e.autoDisabled
+    );
     if (!emp) return false;
-    set({ currentUserPn: pn, previewRole: emp.role });
+    set({ currentUserPn: cleanPn, previewRole: emp.role });
     return true;
   },
   logout: () => set({ currentUserPn: null }),

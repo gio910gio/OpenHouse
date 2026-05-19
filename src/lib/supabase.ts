@@ -9,7 +9,7 @@ type SupabaseClient = ReturnType<typeof createClient>;
 
 const unconfiguredSupabase = {
   from() {
-    throw new Error('Supabase is not configured. Demo mode uses local seed data only.');
+    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.');
   },
 } as unknown as SupabaseClient;
 

@@ -10,7 +10,7 @@ import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
 import { EmployeesHr } from './screens/EmployeesHr';
 import { ManagerPlans, SpecialistReport, PreviousMonthCopy } from './screens/PlanReport';
-import { Comparison, Corrections, MonthClosing, MonthlyReport, Payroll } from './screens/Workflow';
+import { Comparison, Corrections, MonthClosing, Payroll } from './screens/Workflow';
 import {
   DiscrepancyApproval, MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
   MonthCloseHistory, FilesHistory, Packages, ChildrenBalances, MyPayroll,
@@ -105,9 +105,11 @@ function App() {
   );
 
   const gate = () => {
-    if (basicsStatus === 'loading' || basicsStatus === 'idle') return loadingSplash;
-    if (basicsStatus === 'error') return errorSplash;
-    if (currentUserPn) return <Layout current={nav} onNavigate={setNav}>{content}</Layout>;
+    if (currentUserPn) {
+      if (basicsStatus === 'loading' || basicsStatus === 'idle') return loadingSplash;
+      if (basicsStatus === 'error') return errorSplash;
+      return <Layout current={nav} onNavigate={setNav}>{content}</Layout>;
+    }
     if (view === 'login') return <Login />;
     if (view === 'parent-login') {
       return <ParentLogin

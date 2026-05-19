@@ -7,12 +7,22 @@ export function Login() {
   const t = useT();
   const { lang, setLang } = useLang();
   const login = useStore(s => s.login);
-  const [pn, setPn] = useState('44444444444');
-  const [pw, setPw] = useState('demo');
+  const basicsStatus = useStore(s => s.basicsStatus);
+  const basicsError = useStore(s => s.basicsError);
+  const [pn, setPn] = useState('');
+  const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (basicsStatus === 'loading' || basicsStatus === 'idle') {
+      setErr('მონაცემები ჯერ იტვირთება, სცადეთ რამდენიმე წამში.');
+      return;
+    }
+    if (basicsStatus === 'error') {
+      setErr(basicsError || 'მონაცემების ჩატვირთვა ვერ მოხერხდა.');
+      return;
+    }
     if (!pw) { setErr(t('required')); return; }
     if (!login(pn)) setErr(t('user_not_found'));
   };
@@ -43,18 +53,10 @@ export function Login() {
               <Input type="password" value={pw} onChange={e => setPw(e.target.value)} className="w-full" />
             </div>
             {err && <div className="text-sm text-red-600">{err}</div>}
-            <Button type="submit" className="w-full justify-center">{t('sign_in')}</Button>
+            <Button type="submit" className="w-full justify-center" disabled={basicsStatus === 'loading' || basicsStatus === 'idle'}>
+              {basicsStatus === 'loading' || basicsStatus === 'idle' ? 'იტვირთება...' : t('sign_in')}
+            </Button>
           </form>
-
-          <div className="mt-6 pt-6 border-t">
-            <div className="text-xs text-slate-500 mb-2">{t('demo_accounts')}</div>
-            <div className="grid grid-cols-1 gap-1 text-xs text-slate-600">
-              <div><code className="bg-slate-100 px-1.5 py-0.5 rounded">11111111111</code> {t('admin')}</div>
-              <div><code className="bg-slate-100 px-1.5 py-0.5 rounded">33333333333</code> {t('director')}</div>
-              <div><code className="bg-slate-100 px-1.5 py-0.5 rounded">44444444444</code> {t('manager')}</div>
-              <div><code className="bg-slate-100 px-1.5 py-0.5 rounded">55555555555</code> {t('specialist')}</div>
-            </div>
-          </div>
         </div>
       </div>
     </div>

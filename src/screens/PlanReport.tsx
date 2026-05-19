@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import { useT } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
-import { Field, Modal } from './BasicScreens';
-import type { MonthlyPlan, PlanItem, Report, ReportItem } from '../types';
+import type { MonthlyPlan, PlanItem, Report, ReportItem, Tariff } from '../types';
 import { Plus, Upload, Download, Copy, Trash2 } from 'lucide-react';
+import * as api from '../lib/api';
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
 
@@ -25,6 +25,8 @@ function MonthPicker({ year, month, setYear, setMonth }: { year: number; month: 
 export function ManagerPlans() {
   const t = useT();
   const { plans, employees, children, programs, funders, statuses, upsertPlan, currentUserPn, addAudit, addNotification } = useStore();
+  const actor = employees.find(e => e.personalNumber === currentUserPn);
+  const canManagePlans = actor?.role === 'manager' || actor?.role === 'director' || actor?.role === 'admin';
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -38,18 +40,25 @@ export function ManagerPlans() {
   return (
     <div>
       <PageHeader title={t('plans')} actions={
-        <>
+        canManagePlans ? <>
           <Button variant="secondary"><Download size={16} /> {t('download_template')}</Button>
           <Button variant="secondary"><Upload size={16} /> {t('upload_excel')}</Button>
-        </>
+        </> : undefined
       } />
+      {!canManagePlans && (
+        <Card className="p-4 mb-4 border-amber-200 bg-amber-50 text-amber-800 text-sm">
+          მენეჯერის გეგმის შექმნა და რედაქტირება შეუძლია მხოლოდ მენეჯერს, დირექტორს ან ადმინისტრატორს.
+        </Card>
+      )}
       <Card className="p-4 mb-4 flex items-center gap-3">
         <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
         <div className="flex-1" />
-        <Select onChange={e => { if (e.target.value) setEditing(newPlan(e.target.value)); e.target.value = ''; }}>
-          <option value="">+ {t('add_for_specialist')}</option>
-          {employees.filter(e => e.role === 'specialist').map(e => <option key={e.id} value={e.personalNumber}>{e.fullName}</option>)}
-        </Select>
+        {canManagePlans && (
+          <Select onChange={e => { if (e.target.value) setEditing(newPlan(e.target.value)); e.target.value = ''; }}>
+            <option value="">+ {t('add_for_specialist')}</option>
+            {employees.filter(e => e.role === 'specialist').map(e => <option key={e.id} value={e.personalNumber}>{e.fullName}</option>)}
+          </Select>
+        )}
       </Card>
       <Card>
         {monthPlans.length === 0 ? <Empty text={t('no_data')} /> : (
@@ -60,7 +69,7 @@ export function ManagerPlans() {
                 const emp = employees.find(e => e.personalNumber === p.employeePn);
                 const totalVisits = p.items.reduce((s, i) => s + i.visits, 0);
                 return (
-                  <tr key={p.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => setEditing(p)}>
+                  <tr key={p.id} className={canManagePlans ? 'hover:bg-slate-50 cursor-pointer' : ''} onClick={() => canManagePlans && setEditing(p)}>
                     <Td>{emp?.fullName}</Td>
                     <Td>{p.items.length}</Td>
                     <Td className="font-medium">{totalVisits}</Td>
@@ -72,7 +81,7 @@ export function ManagerPlans() {
           </Table>
         )}
       </Card>
-      {editing && (
+      {editing && canManagePlans && (
         <PlanEditor plan={editing} onClose={() => setEditing(null)} onSave={(p) => {
           upsertPlan(p);
           addAudit({ actorPn: currentUserPn ?? '', action: 'plan_saved', entity: 'monthly_plan', entityId: p.id, details: { state: p.state } });
@@ -107,7 +116,7 @@ function PlanEditor({ plan, onClose, onSave, children, programs, funders, status
           <Table>
             <thead><tr>
               <Th>{t('child')}</Th><Th>{t('program')}</Th><Th>{t('funder')}</Th><Th>{t('status')}</Th>
-              <Th>{t('visits')}</Th><Th>{t('price')}</Th><Th></Th>
+              <Th>{t('visits')}</Th><Th>{t('price')}</Th><Th>{' '}</Th>
             </tr></thead>
             <tbody>
               {p.items.map(item => (
@@ -154,11 +163,12 @@ export function SpecialistReport() {
   const isSpecialist = user?.role === 'specialist';
   const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : '');
   const targetPn = isSpecialist ? pn : selectedPn;
+  const [saving, setSaving] = useState(false);
 
   const existing = reports.find(r => r.year === year && r.month === month && r.employeePn === targetPn);
   const [report, setReport] = useState<Report | null>(existing ?? null);
 
-  useMemo(() => {
+  useEffect(() => {
     setReport(reports.find(r => r.year === year && r.month === month && r.employeePn === targetPn) ?? null);
   }, [year, month, targetPn, reports]);
 
@@ -169,29 +179,97 @@ export function SpecialistReport() {
     const py = month === 1 ? year - 1 : year;
     const prev = reports.find(r => r.year === py && r.month === pm && r.employeePn === targetPn);
     if (!prev) return;
-    setReport({ id: uid(), year, month, employeePn: targetPn, state: 'draft', items: prev.items.map(i => ({ ...i, id: uid() })) });
+    const id = uid();
+    setReport({ id, year, month, employeePn: targetPn, state: 'draft', items: prev.items.map(i => ({ ...i, id: uid(), reportId: id })) });
   };
 
-  const addRow = () => report && setReport({ ...report, items: [...report.items, { id: uid(), reportId: report.id, childPn: '', programCode: '', funderCode: '', statusCode: '', visits: 0, price: 0, overridePrice: false, correctionMode: false }] });
+  const specialistTariffs = tariffs.filter(x => x.personalNumber === targetPn && x.active);
+  const programName = (code: string) => programs.find(p => p.code === code)?.name ?? code;
+  const funderName = (code: string) => funders.find(p => p.code === code)?.name ?? code;
+  const statusName = (code: string) => statuses.find(p => p.code === code)?.name ?? code;
+  const findTariffForItem = (item: ReportItem) => {
+    if (item.tariffId) {
+      const byId = specialistTariffs.find(x => x.id === item.tariffId);
+      if (byId) return byId;
+    }
+    return specialistTariffs.find(x =>
+      x.programCode === item.programCode &&
+      x.funderCode === item.funderCode &&
+      x.statusCode === item.statusCode &&
+      Number(x.price) === Number(item.price)
+    );
+  };
+  const tariffLabel = (tariff: Tariff) => [
+    programName(tariff.programCode),
+    funderName(tariff.funderCode),
+    statusName(tariff.statusCode),
+    tariff.visitTime || null,
+    `${Number(tariff.price).toFixed(2)} ₾`,
+  ].filter(Boolean).join(' · ');
+  const addRow = () => report && setReport({
+    ...report,
+    items: [...report.items, {
+      id: uid(),
+      reportId: report.id,
+      childPn: '',
+      tariffId: null,
+      programCode: '',
+      funderCode: '',
+      statusCode: '',
+      visitTime: null,
+      visits: 0,
+      price: 0,
+      overridePrice: false,
+      correctionMode: false,
+    }],
+  });
   const updateRow = (id: string, patch: Partial<ReportItem>) => report && setReport({ ...report, items: report.items.map(i => i.id === id ? { ...i, ...patch } : i) });
   const removeRow = (id: string) => report && setReport({ ...report, items: report.items.filter(i => i.id !== id) });
+  const applyTariff = (id: string, tariffId: string) => {
+    const tariff = specialistTariffs.find(x => x.id === tariffId);
+    if (!tariff) {
+      updateRow(id, { tariffId: null, programCode: '', funderCode: '', statusCode: '', visitTime: null, price: 0, overridePrice: false });
+      return;
+    }
+    updateRow(id, {
+      tariffId: tariff.id,
+      programCode: tariff.programCode,
+      funderCode: tariff.funderCode,
+      statusCode: tariff.statusCode,
+      visitTime: tariff.visitTime ?? null,
+      price: tariff.price,
+      overridePrice: false,
+    });
+  };
 
-  const save = (state: Report['state']) => {
+  const save = async (state: Report['state']) => {
     if (!report) return;
     const r = { ...report, state };
-    upsertReport(r);
-    addAudit({ actorPn: pn, action: `report_${state}`, entity: 'report', entityId: r.id, details: {} });
-    if (state === 'submitted') {
-      const me = employees.find(e => e.personalNumber === pn);
-      if (me?.managerPn) addNotification({ recipientPn: me.managerPn, title: 'Report submitted', body: `${me.fullName} submitted ${year}-${month}` });
+    setSaving(true);
+    try {
+      const saved = await api.saveReport(r);
+      upsertReport(saved);
+      setReport(saved);
+      addAudit({ actorPn: pn, action: `report_${state}`, entity: 'report', entityId: saved.id, details: {} });
+      if (state === 'submitted') {
+        const me = employees.find(e => e.personalNumber === pn);
+        if (me?.managerPn) addNotification({ recipientPn: me.managerPn, title: 'Report submitted', body: `${me.fullName} submitted ${year}-${month}` });
+      }
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'რეპორტი ვერ შეინახა');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const getTariff = (pn: string, prog: string, fund: string, stat: string) =>
-    tariffs.find(x => x.personalNumber === pn && x.programCode === prog && x.funderCode === fund && x.statusCode === stat)?.price ?? 0;
-
   const plan = plans.find(p => p.year === year && p.month === month && p.employeePn === targetPn);
   const otherReports = reports.filter(r => r.year === year && r.month === month && r.employeePn !== targetPn);
+  const currentChildPns = new Set((report?.items.length ? report.items : plan?.items ?? []).map(i => i.childPn).filter(Boolean));
+  const otherReportRows = otherReports.flatMap(r =>
+    r.items
+      .filter(i => currentChildPns.has(i.childPn))
+      .map(i => ({ report: r, item: i }))
+  );
 
   return (
     <div>
@@ -218,7 +296,7 @@ export function SpecialistReport() {
         <Card className="p-4 mb-4 bg-slate-50">
           <div className="text-xs font-medium text-slate-600 mb-2">{t('plan_reference')} ({plan.items.length} {t('rows')})</div>
           <div className="text-xs text-slate-500">
-            {plan.items.map(i => `${i.childPn.slice(0, 4)}..·${i.programCode}·${i.visits}v`).join(' · ')}
+            {plan.items.map(i => `${i.childPn.slice(0, 4)}.. · ${programName(i.programCode)} · ${i.visits}v`).join(' · ')}
           </div>
         </Card>
       )}
@@ -228,30 +306,43 @@ export function SpecialistReport() {
           <div className="p-4 flex justify-end"><Button onClick={addRow}><Plus size={16} /> {t('add')}</Button></div>
           <Table>
             <thead><tr>
-              <Th>{t('child')}</Th><Th>{t('program')}</Th><Th>{t('funder')}</Th><Th>{t('status')}</Th>
-              <Th>{t('visits')}</Th><Th>{t('price')}</Th><Th>{t('override')}</Th><Th>{t('tariff')}</Th><Th></Th>
+              <Th>{t('child')}</Th><Th>{t('tariff')}</Th><Th>{t('program')}</Th><Th>{t('funder')}</Th><Th>{t('status')}</Th>
+              <Th>ვიზიტის დრო</Th><Th>{t('visits')}</Th><Th>{t('price')}</Th><Th>ჯამი</Th><Th>{' '}</Th>
             </tr></thead>
             <tbody>
               {report.items.map(item => {
-                const tariffPrice = getTariff(targetPn, item.programCode, item.funderCode, item.statusCode);
+                const selectedTariff = findTariffForItem(item);
+                const total = Number(item.visits || 0) * Number(item.price || 0);
+                const child = children.find(c => c.personalNumber === item.childPn);
                 return (
                   <tr key={item.id} className={item.correctionMode ? 'bg-amber-50' : ''}>
-                    <Td><Select value={item.childPn} onChange={e => updateRow(item.id, { childPn: e.target.value })}>
-                      <option value="">{t('dash_placeholder')}</option>{children.map(c => <option key={c.id} value={c.personalNumber}>{c.fullName}</option>)}
-                    </Select></Td>
-                    <Td><Select value={item.programCode} onChange={e => updateRow(item.id, { programCode: e.target.value, price: getTariff(targetPn, e.target.value, item.funderCode, item.statusCode) })}>
-                      <option value="">{t('dash_placeholder')}</option>{programs.map(x => <option key={x.code} value={x.code}>{x.code}</option>)}
-                    </Select></Td>
-                    <Td><Select value={item.funderCode} onChange={e => updateRow(item.id, { funderCode: e.target.value })}>
-                      <option value="">{t('dash_placeholder')}</option>{funders.map(x => <option key={x.code} value={x.code}>{x.code}</option>)}
-                    </Select></Td>
-                    <Td><Select value={item.statusCode} onChange={e => updateRow(item.id, { statusCode: e.target.value })}>
-                      <option value="">{t('dash_placeholder')}</option>{statuses.map(x => <option key={x.code} value={x.code}>{x.code}</option>)}
-                    </Select></Td>
-                    <Td><Input type="number" value={item.visits} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" /></Td>
-                    <Td><Input type="number" value={item.price} onChange={e => updateRow(item.id, { price: +e.target.value, overridePrice: +e.target.value !== tariffPrice })} className="w-24" /></Td>
-                    <Td>{item.overridePrice && <Badge tone="amber">{t('override')}</Badge>}</Td>
-                    <Td className="text-xs text-slate-500">{tariffPrice.toFixed(2)}</Td>
+                    <Td>
+                      <div className="min-w-56 space-y-2">
+                        <Input
+                          value={item.childPn}
+                          onChange={e => updateRow(item.id, { childPn: e.target.value })}
+                          placeholder="პირადი ნომერი"
+                        />
+                        <Select value={item.childPn} onChange={e => updateRow(item.id, { childPn: e.target.value })}>
+                          <option value="">{t('dash_placeholder')}</option>
+                          {children.map(c => <option key={c.id} value={c.personalNumber}>{c.fullName}</option>)}
+                        </Select>
+                        {child && <div className="text-xs text-slate-500">{child.fullName}</div>}
+                      </div>
+                    </Td>
+                    <Td>
+                      <Select value={selectedTariff?.id ?? ''} onChange={e => applyTariff(item.id, e.target.value)} className="min-w-72">
+                        <option value="">{t('dash_placeholder')}</option>
+                        {specialistTariffs.map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}
+                      </Select>
+                    </Td>
+                    <Td className="text-sm font-medium">{item.programCode ? programName(item.programCode) : '—'}</Td>
+                    <Td className="text-sm">{item.funderCode ? funderName(item.funderCode) : '—'}</Td>
+                    <Td className="text-sm">{item.statusCode ? statusName(item.statusCode) : '—'}</Td>
+                    <Td className="text-sm">{item.visitTime || selectedTariff?.visitTime || '—'}</Td>
+                    <Td><Input type="number" min={0} value={item.visits} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" /></Td>
+                    <Td className="text-sm font-medium">{Number(item.price || 0).toFixed(2)} ₾</Td>
+                    <Td className="text-sm font-medium">{total.toFixed(2)} ₾</Td>
                     <Td><button onClick={() => removeRow(item.id)} className="text-red-600 p-1"><Trash2 size={16} /></button></Td>
                   </tr>
                 );
@@ -259,30 +350,30 @@ export function SpecialistReport() {
             </tbody>
           </Table>
           <div className="p-4 border-t flex gap-2">
-            <Button onClick={() => save('draft')}>{t('save')}</Button>
-            <Button onClick={() => save('submitted')}>{t('submit')}</Button>
+            <Button onClick={() => save('draft')} disabled={saving}>{saving ? 'იტვირთება...' : t('save')}</Button>
+            <Button onClick={() => save('submitted')} disabled={saving}>{t('submit')}</Button>
           </div>
         </Card>
       ) : <Empty text={t('no_data')} />}
 
-      {otherReports.length > 0 && (
+      {otherReportRows.length > 0 && (
         <Card className="p-4 mt-4">
           <div className="text-sm font-medium mb-3">{t('same_children_other')}</div>
           <Table>
             <thead><tr><Th>{t('specialist')}</Th><Th>{t('child')}</Th><Th>{t('program')}</Th><Th>{t('visits')}</Th></tr></thead>
             <tbody>
-              {otherReports.flatMap(r => r.items.map(i => {
+              {otherReportRows.map(({ report: r, item: i }) => {
                 const emp = employees.find(e => e.personalNumber === r.employeePn);
                 const child = children.find(c => c.personalNumber === i.childPn);
                 return (
                   <tr key={i.id}>
                     <Td>{emp?.fullName}</Td>
                     <Td>{child?.fullName}</Td>
-                    <Td>{i.programCode}</Td>
+                    <Td>{programName(i.programCode)}</Td>
                     <Td>{i.visits}</Td>
                   </tr>
                 );
-              }))}
+              })}
             </tbody>
           </Table>
           <div className="text-xs text-slate-500 mt-2">{t('prices_not_displayed')}</div>

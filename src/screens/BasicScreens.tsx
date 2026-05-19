@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check, Pencil, Lock, Unlock, Mail, Search, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, Mail, MessageSquare } from 'lucide-react';
 import * as api from '../lib/api';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -17,6 +17,8 @@ function effectiveName(e: { firstName?: string; lastName?: string; fullName?: st
 }
 
 type Toast = { kind: 'ok' | 'err'; text: string } | null;
+
+const VISIT_TIME_OPTIONS = ['1 სთ', '45 წთ', '40 წთ', '30 წთ'];
 
 function useActor() {
   const { currentUserPn, employees } = useStore();
@@ -32,6 +34,12 @@ function ToastBar({ toast }: { toast: Toast }) {
   );
 }
 
+const includesFilter = (value: unknown, filter: string) => {
+  const needle = filter.trim().toLowerCase();
+  if (!needle) return true;
+  return String(value ?? '').toLowerCase().includes(needle);
+};
+
 const ROLE_LABEL_KA: Record<Role, string> = {
   specialist: 'სპეციალისტი',
   manager: 'მენეჯერი',
@@ -40,17 +48,6 @@ const ROLE_LABEL_KA: Record<Role, string> = {
   admin: 'ადმინი',
 };
 
-const STATUS_LABEL_KA: Record<'active' | 'inactive' | 'blocked', string> = {
-  active: 'აქტიური', inactive: 'არააქტიური', blocked: 'დაბლოკილი',
-};
-
-function allowedRoles(actorRole: Role): Role[] {
-  if (actorRole === 'admin') return ['specialist', 'administrator', 'manager', 'director', 'admin'];
-  if (actorRole === 'director') return ['specialist', 'administrator', 'manager'];
-  if (actorRole === 'manager') return ['specialist', 'administrator'];
-  return [];
-}
-
 function formatDateTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -58,46 +55,74 @@ function formatDateTime(iso?: string | null): string {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-type EmployeeDraft = Employee & { _new?: boolean };
-type EmpErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'email' | 'phone' | 'role', string>>;
+type EmployeeTableFilters = {
+  personalNumber: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  role: '' | Role;
+  status: '' | 'active' | 'inactive' | 'blocked';
+  lastLoginAt: string;
+};
 
 export function Employees() {
   const { employees, loadBasics } = useStore();
   const actor = useActor();
 
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'' | Role>('');
-  const [statusFilter, setStatusFilter] = useState<'' | 'active' | 'inactive' | 'blocked'>('');
+  const [filters, setFilters] = useState<EmployeeTableFilters>({
+    personalNumber: '',
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    role: '',
+    status: '',
+    lastLoginAt: '',
+  });
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const [sortBy, setSortBy] = useState<'personalNumber' | 'firstName' | 'lastName' | 'email' | 'role' | 'status' | 'lastLoginAt'>('personalNumber');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-
-  const [editing, setEditing] = useState<EmployeeDraft | null>(null);
-  const [errors, setErrors] = useState<EmpErrors>({});
-  const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [codeTarget, setCodeTarget] = useState<Employee | null>(null);
   const [toast, setToast] = useState<Toast>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
-  const [deleteReason, setDeleteReason] = useState('');
 
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
-  const canCreate = allowedRoles(actor.role).length > 0;
-  const isAdmin = actor.role === 'admin';
+  const setFilter = <K extends keyof EmployeeTableFilters>(key: K, value: EmployeeTableFilters[K]) => {
+    setFilters(prev => ({ ...prev, [key]: value }));
+    setPage(1);
+  };
+
+  const isAccessDisabled = (e: Employee) => !!e.manualDisabled || !!e.autoDisabled;
+
+  const accessReasons = (e: Employee) => {
+    const reasons: string[] = [];
+    if (e.manualDisabled) {
+      const by = e.manualDisabledBy ? ` (${e.manualDisabledBy})` : '';
+      const at = e.manualDisabledAt ? `, ${formatDateTime(e.manualDisabledAt)}` : '';
+      reasons.push(`ხელით გამორთული${by}${at}`);
+    }
+    if (e.autoDisabled) {
+      const at = e.autoDisabledAt ? `, ${formatDateTime(e.autoDisabledAt)}` : '';
+      reasons.push(`${e.autoDisabledReason ?? 'ავტომატურად გამორთული'}${at}`);
+    }
+    return reasons;
+  };
 
   const filtered = (() => {
-    const q = search.trim().toLowerCase();
     let rows = employees.filter(e => {
       const eff = effectiveName(e);
-      if (q && !(
-        e.personalNumber.toLowerCase().includes(q) ||
-        eff.first.toLowerCase().includes(q) ||
-        eff.last.toLowerCase().includes(q) ||
-        (e.fullName ?? '').toLowerCase().includes(q) ||
-        (e.email ?? '').toLowerCase().includes(q)
-      )) return false;
-      if (roleFilter && e.role !== roleFilter) return false;
-      if (statusFilter && (e.status ?? 'active') !== statusFilter) return false;
+      const status = isAccessDisabled(e) ? 'inactive' : 'active';
+      if (!includesFilter(e.personalNumber, filters.personalNumber)) return false;
+      if (!includesFilter(eff.first, filters.firstName)) return false;
+      if (!includesFilter(eff.last, filters.lastName)) return false;
+      if (!includesFilter(e.email, filters.email)) return false;
+      if (!includesFilter(e.phone, filters.phone)) return false;
+      if (!includesFilter(formatDateTime(e.lastLoginAt), filters.lastLoginAt)) return false;
+      if (filters.role && e.role !== filters.role) return false;
+      if (filters.status && status !== filters.status) return false;
       return true;
     });
     rows = [...rows].sort((a, b) => {
@@ -123,154 +148,108 @@ export function Employees() {
     else { setSortBy(key); setSortDir('asc'); }
   };
 
-  const openCreate = () => {
-    setErrors({});
-    const roles = allowedRoles(actor.role);
-    setEditing({
-      id: '', personalNumber: '', fullName: '', firstName: '', lastName: '',
-      email: '', phone: '', language: 'ka', status: 'active',
-      role: (roles[0] ?? 'specialist') as Role, active: true, mustChangePassword: true, _new: true,
-    });
-  };
-
-  const openEdit = (e: Employee) => {
-    setErrors({});
-    const eff = effectiveName(e);
-    setEditing({
-      ...e,
-      firstName: e.firstName || eff.first,
-      lastName: e.lastName || eff.last,
-      _new: false,
-    });
-  };
-
-  const validate = async (d: EmployeeDraft): Promise<EmpErrors> => {
-    const errs: EmpErrors = {};
-    if (!/^\d{11}$/.test(d.personalNumber)) errs.personalNumber = 'პირადი ნომერი უნდა შედგებოდეს 11 ციფრისგან';
-    if (!d.firstName || d.firstName.length > 100) errs.firstName = 'სავალდებულო, მაქს. 100 სიმბოლო';
-    if (!d.lastName || d.lastName.length > 100) errs.lastName = 'სავალდებულო, მაქს. 100 სიმბოლო';
-    if (!d.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) errs.email = 'ელფოსტის ფორმატი არასწორია';
-    if (d.phone && !/^[\d+\-\s()]{5,20}$/.test(d.phone)) errs.phone = 'ტელეფონის ფორმატი არასწორია';
-    if (!allowedRoles(actor.role).includes(d.role)) errs.role = 'აკრძალული როლი';
-    if (!errs.personalNumber) {
-      const uniq = await api.isPnUnique(d.personalNumber, d._new ? undefined : d.id);
-      if (!uniq) errs.personalNumber = 'ასეთი პირადი ნომერი უკვე არსებობს';
-    }
-    if (!errs.email && d.email) {
-      const uniq = await api.isEmailUnique(d.email, d._new ? undefined : d.id);
-      if (!uniq) errs.email = 'ასეთი ელფოსტა უკვე არსებობს';
-    }
-    return errs;
-  };
-
-  const save = async () => {
-    if (!editing) return;
-    setBusy(true);
+  const toggleManualAccess = async (e: Employee) => {
+    const nextManualDisabled = !e.manualDisabled;
+    const action = nextManualDisabled ? 'გამორთვა' : 'ჩართვა';
+    if (!confirm(`დარწმუნებული ხართ რომ გსურთ მომხმარებლის ხელით ${action}?`)) return;
+    setBusyId(e.id);
     try {
-      const errs = await validate(editing);
-      setErrors(errs);
-      if (Object.keys(errs).length > 0) { setBusy(false); return; }
-      const composed = `${editing.firstName ?? ''} ${editing.lastName ?? ''}`.trim();
-      const payload = { ...editing, fullName: composed || editing.fullName };
-      if (editing._new) await api.createEmployee(payload, actor.pn);
-      else await api.updateEmployee(payload, actor.pn);
+      await api.updateEmployeeAccess(e.id, nextManualDisabled, actor.pn);
       await loadBasics();
-      notify('ok', 'შენახულია');
-      setEditing(null);
-    } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
-    } finally { setBusy(false); }
-  };
-
-  const toggleBlock = async (e: Employee) => {
-    const blocked = (e.status ?? 'active') === 'blocked';
-    const action = blocked ? 'განბლოკვა' : 'დაბლოკვა';
-    if (!confirm(`დარწმუნებული ხართ რომ გსურთ ${action}?`)) return;
-    try {
-      await api.toggleEmployeeBlock(e.id, !blocked, actor.pn);
-      await loadBasics();
-      notify('ok', blocked ? 'განბლოკილია' : 'დაბლოკილია');
+      notify('ok', nextManualDisabled ? 'წვდომა ხელით გამორთულია' : 'ხელით გამორთვა მოხსნილია');
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'შეცდომა');
-    }
+    } finally { setBusyId(null); }
   };
 
-  const resend = async (e: Employee) => {
+  const sendOneTimeCode = async (channel: api.OneTimeCodeChannel) => {
+    if (!codeTarget) return;
+    setBusyId(codeTarget.id);
     try {
-      await api.resendTempPassword(e.id, actor.pn);
-      notify('ok', 'დროებითი პაროლი გაიგზავნა');
+      await api.resendTempPassword(codeTarget.id, actor.pn, channel);
+      const label = channel === 'email' ? 'ელფოსტაზე' : channel === 'sms' ? 'SMS-ით' : 'ელფოსტაზე და SMS-ით';
+      notify('ok', `ერთჯერადი კოდი გაიგზავნა ${label}`);
+      setCodeTarget(null);
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'შეცდომა');
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    if (!deleteReason.trim()) { notify('err', 'მიუთითეთ წაშლის მიზეზი'); return; }
-    try {
-      await api.softDeleteEmployee(deleteTarget.id, deleteReason.trim(), actor.pn);
-      await loadBasics();
-      notify('ok', 'წაშლილია');
-      setDeleteTarget(null);
-      setDeleteReason('');
-    } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'შეცდომა');
-    }
+    } finally { setBusyId(null); }
   };
 
   const sortIcon = (key: typeof sortBy) => sortBy !== key ? null : (sortDir === 'asc' ? <ChevronUp size={12} className="inline ml-1" /> : <ChevronDown size={12} className="inline ml-1" />);
 
   return (
     <div>
-      <PageHeader title="მომხმარებლების მართვა" actions={canCreate ? (
-        <Button onClick={openCreate}><Plus size={16} /> ახალი მომხმარებელი</Button>
-      ) : undefined} />
-
-      <div className="flex flex-wrap gap-2 mb-4 items-center">
-        <div className="relative">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <Input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="ძიება: პ/ნ, სახელი, გვარი, ელფოსტა" className="pl-9 w-80" />
-        </div>
-        <Select value={roleFilter} onChange={e => { setRoleFilter(e.target.value as Role | ''); setPage(1); }}>
-          <option value="">ყველა როლი</option>
-          {(['specialist','administrator','manager','director','admin'] as Role[]).map(r => (
-            <option key={r} value={r}>{ROLE_LABEL_KA[r]}</option>
-          ))}
-        </Select>
-        <Select value={statusFilter} onChange={e => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}>
-          <option value="">ყველა სტატუსი</option>
-          <option value="active">აქტიური</option>
-          <option value="inactive">არააქტიური</option>
-          <option value="blocked">დაბლოკილი</option>
-        </Select>
-        <div className="ml-auto flex items-center gap-2 text-sm text-slate-600">
-          <span>გვერდზე</span>
-          <Select value={pageSize} onChange={e => { setPageSize(+e.target.value); setPage(1); }}>
-            <option value={10}>10</option><option value={25}>25</option><option value={50}>50</option>
-          </Select>
-        </div>
-      </div>
+      <PageHeader title="მომხმარებლების მართვა" />
 
       <Card>
         {filtered.length === 0 ? <Empty text="მონაცემები არ მოიძებნა" /> : (
           <Table>
             <thead>
               <tr>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>პირადი ნომერი{sortIcon('personalNumber')}</span></Th>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('firstName')}>სახელი{sortIcon('firstName')}</span></Th>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('lastName')}>გვარი{sortIcon('lastName')}</span></Th>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('email')}>ელფოსტა{sortIcon('email')}</span></Th>
-                <Th>ტელეფონი</Th>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('role')}>როლი{sortIcon('role')}</span></Th>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>სტატუსი{sortIcon('status')}</span></Th>
-                <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('lastLoginAt')}>ბოლო შესვლა{sortIcon('lastLoginAt')}</span></Th>
+                <Th>
+                  <div className="space-y-1 min-w-36">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>პირადი ნომერი{sortIcon('personalNumber')}</span>
+                    <Input value={filters.personalNumber} onChange={e => setFilter('personalNumber', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-32">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('firstName')}>სახელი{sortIcon('firstName')}</span>
+                    <Input value={filters.firstName} onChange={e => setFilter('firstName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-32">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('lastName')}>გვარი{sortIcon('lastName')}</span>
+                    <Input value={filters.lastName} onChange={e => setFilter('lastName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-44">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('email')}>ელფოსტა{sortIcon('email')}</span>
+                    <Input value={filters.email} onChange={e => setFilter('email', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-32">
+                    <span>ტელეფონი</span>
+                    <Input value={filters.phone} onChange={e => setFilter('phone', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-40">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('role')}>როლი{sortIcon('role')}</span>
+                    <Select value={filters.role} onChange={e => setFilter('role', e.target.value as Role | '')} className="h-8 text-xs">
+                      <option value="">ყველა</option>
+                      {(['specialist','administrator','manager','director','admin'] as Role[]).map(r => (
+                        <option key={r} value={r}>{ROLE_LABEL_KA[r]}</option>
+                      ))}
+                    </Select>
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-36">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>წვდომა{sortIcon('status')}</span>
+                    <Select value={filters.status} onChange={e => setFilter('status', e.target.value as EmployeeTableFilters['status'])} className="h-8 text-xs">
+                      <option value="">ყველა</option>
+                      <option value="active">ჩართული</option>
+                      <option value="inactive">გამორთული</option>
+                    </Select>
+                  </div>
+                </Th>
+                <Th>
+                  <div className="space-y-1 min-w-36">
+                    <span className="cursor-pointer select-none" onClick={() => toggleSort('lastLoginAt')}>ბოლო შესვლა{sortIcon('lastLoginAt')}</span>
+                    <Input value={filters.lastLoginAt} onChange={e => setFilter('lastLoginAt', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                  </div>
+                </Th>
                 <Th>მოქმედებები</Th>
               </tr>
             </thead>
             <tbody>
               {current.map(e => {
-                const status = e.status ?? (e.active ? 'active' : 'inactive');
-                const isBlocked = status === 'blocked' || (e.failedLoginAttempts ?? 0) >= 5;
+                const accessDisabled = isAccessDisabled(e);
+                const reasons = accessReasons(e);
                 const eff = effectiveName(e);
                 return (
                   <tr key={e.id} className="hover:bg-slate-50">
@@ -281,22 +260,44 @@ export function Employees() {
                     <Td className="text-slate-700">{e.phone || '—'}</Td>
                     <Td><Badge tone="teal">{ROLE_LABEL_KA[e.role]}</Badge></Td>
                     <Td>
-                      <div className="inline-flex items-center gap-1">
-                        <Badge tone={status === 'active' ? 'green' : status === 'blocked' ? 'red' : 'slate'}>{STATUS_LABEL_KA[status]}</Badge>
-                        {isBlocked && <Lock size={12} className="text-red-600" />}
+                      <div className="space-y-1">
+                        <Badge tone={accessDisabled ? 'red' : 'green'}>{accessDisabled ? 'გამორთული' : 'ჩართული'}</Badge>
+                        {reasons.length > 0 && (
+                          <div className="max-w-64 text-xs leading-5 text-slate-500">
+                            {reasons.map(reason => <div key={reason}>{reason}</div>)}
+                          </div>
+                        )}
                       </div>
                     </Td>
                     <Td className="font-mono text-xs">{formatDateTime(e.lastLoginAt)}</Td>
                     <Td>
-                      <div className="flex items-center gap-1">
-                        <button title="რედაქტირება" className="p-1.5 rounded hover:bg-slate-100 text-slate-700" onClick={() => openEdit(e)}><Pencil size={14} /></button>
-                        <button title={status === 'blocked' ? 'განბლოკვა' : 'დაბლოკვა'} className="p-1.5 rounded hover:bg-slate-100 text-slate-700" onClick={() => toggleBlock(e)}>
-                          {status === 'blocked' ? <Unlock size={14} /> : <Lock size={14} />}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={!e.manualDisabled}
+                          disabled={busyId === e.id}
+                          title={e.manualDisabled ? 'ხელით ჩართვა' : 'ხელით გამორთვა'}
+                          onClick={() => toggleManualAccess(e)}
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50 ${
+                            e.manualDisabled ? 'bg-slate-300' : 'bg-teal-700'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                              e.manualDisabled ? 'translate-x-0.5' : 'translate-x-5'
+                            }`}
+                          />
                         </button>
-                        <button title="დროებითი პაროლის ხელახლა გაგზავნა" className="p-1.5 rounded hover:bg-slate-100 text-slate-700" onClick={() => resend(e)}><Mail size={14} /></button>
-                        {isAdmin && (
-                          <button title="წაშლა" className="p-1.5 rounded hover:bg-red-50 text-red-600" onClick={() => { setDeleteTarget(e); setDeleteReason(''); }}><Trash2 size={14} /></button>
-                        )}
+                        <button
+                          type="button"
+                          title="ერთჯერადი კოდის გაგზავნა"
+                          disabled={busyId === e.id}
+                          onClick={() => setCodeTarget(e)}
+                          className="p-1.5 rounded hover:bg-slate-100 text-slate-700 disabled:opacity-50"
+                        >
+                          <Mail size={14} />
+                        </button>
                       </div>
                     </Td>
                   </tr>
@@ -307,7 +308,15 @@ export function Employees() {
         )}
         {filtered.length > 0 && (
           <div className="flex items-center justify-between px-4 py-3 text-sm text-slate-600">
-            <div>სულ: {filtered.length}</div>
+            <div className="flex items-center gap-3">
+              <span>სულ: {filtered.length}</span>
+              <span className="flex items-center gap-2">
+                გვერდზე
+                <Select value={pageSize} onChange={e => { setPageSize(+e.target.value); setPage(1); }} className="h-8 text-xs">
+                  <option value={10}>10</option><option value={25}>25</option><option value={50}>50</option>
+                </Select>
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <Button variant="secondary" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>უკან</Button>
               <span>გვერდი {page} / {totalPages}</span>
@@ -317,78 +326,25 @@ export function Employees() {
         )}
       </Card>
 
-      {editing && (
-        <Modal title={editing._new ? 'ახალი მომხმარებელი' : 'მომხმარებლის რედაქტირება'} onClose={() => setEditing(null)}>
-          <div className="space-y-3">
-            {editing._new && (
-              <div className="bg-teal-50 border border-teal-200 text-teal-800 text-xs rounded-md px-3 py-2">
-                დროებითი პაროლი ავტომატურად დაგენერირდება და გაიგზავნება მითითებულ ელფოსტაზე.
-              </div>
-            )}
-            <Field label="პირადი ნომერი *">
-              <Input inputMode="numeric" maxLength={11} value={editing.personalNumber}
-                onChange={e => setEditing({ ...editing, personalNumber: e.target.value.replace(/\D/g, '').slice(0, 11) })} />
-              {errors.personalNumber && <div className="text-xs text-red-600 mt-1">{errors.personalNumber}</div>}
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="სახელი *">
-                <Input maxLength={100} value={editing.firstName ?? ''} onChange={e => setEditing({ ...editing, firstName: e.target.value })} />
-                {errors.firstName && <div className="text-xs text-red-600 mt-1">{errors.firstName}</div>}
-              </Field>
-              <Field label="გვარი *">
-                <Input maxLength={100} value={editing.lastName ?? ''} onChange={e => setEditing({ ...editing, lastName: e.target.value })} />
-                {errors.lastName && <div className="text-xs text-red-600 mt-1">{errors.lastName}</div>}
-              </Field>
+      {codeTarget && (
+        <Modal title="ერთჯერადი კოდის გაგზავნა" onClose={() => setCodeTarget(null)}>
+          <div className="space-y-4">
+            <div className="text-sm text-slate-700">
+              აირჩიეთ როგორ გაეგზავნოს კოდი: <span className="font-medium">{codeTarget.firstName || effectiveName(codeTarget).first} {codeTarget.lastName || effectiveName(codeTarget).last}</span>
             </div>
-            <Field label="ელფოსტა *">
-              <Input type="email" value={editing.email ?? ''} onChange={e => setEditing({ ...editing, email: e.target.value })} />
-              {errors.email && <div className="text-xs text-red-600 mt-1">{errors.email}</div>}
-            </Field>
-            <Field label="ტელეფონი">
-              <Input value={editing.phone ?? ''} onChange={e => setEditing({ ...editing, phone: e.target.value })} />
-              {errors.phone && <div className="text-xs text-red-600 mt-1">{errors.phone}</div>}
-            </Field>
-            <Field label="როლი *">
-              <Select value={editing.role} onChange={e => setEditing({ ...editing, role: e.target.value as Role })}>
-                {allowedRoles(actor.role).map(r => (
-                  <option key={r} value={r}>{ROLE_LABEL_KA[r]}</option>
-                ))}
-              </Select>
-              {errors.role && <div className="text-xs text-red-600 mt-1">{errors.role}</div>}
-            </Field>
-            <Field label="ენა">
-              <Select value={editing.language ?? 'ka'} onChange={e => setEditing({ ...editing, language: e.target.value as 'ka' | 'en' })}>
-                <option value="ka">ქართული</option>
-                <option value="en">English</option>
-              </Select>
-            </Field>
-            {!editing._new && (
-              <Field label="სტატუსი">
-                <Select value={editing.status ?? 'active'} onChange={e => setEditing({ ...editing, status: e.target.value as 'active' | 'inactive' | 'blocked' })}>
-                  <option value="active">აქტიური</option>
-                  <option value="inactive">არააქტიური</option>
-                  <option value="blocked">დაბლოკილი</option>
-                </Select>
-              </Field>
-            )}
-            <div className="flex gap-2 pt-2 justify-end">
-              <Button variant="secondary" onClick={() => setEditing(null)} disabled={busy}>გაუქმება</Button>
-              <Button onClick={save} disabled={busy}>{busy ? 'იტვირთება...' : 'შენახვა'}</Button>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <Button variant="secondary" onClick={() => sendOneTimeCode('email')} disabled={busyId === codeTarget.id || !codeTarget.email}>
+                <Mail size={14} /> ელფოსტა
+              </Button>
+              <Button variant="secondary" onClick={() => sendOneTimeCode('sms')} disabled={busyId === codeTarget.id || !codeTarget.phone}>
+                <MessageSquare size={14} /> SMS
+              </Button>
+              <Button onClick={() => sendOneTimeCode('both')} disabled={busyId === codeTarget.id || !codeTarget.email || !codeTarget.phone}>
+                <Mail size={14} /> ორივე
+              </Button>
             </div>
-          </div>
-        </Modal>
-      )}
-
-      {deleteTarget && (
-        <Modal title="მომხმარებლის წაშლა" onClose={() => setDeleteTarget(null)}>
-          <div className="space-y-3">
-            <div className="text-sm text-slate-700">დარწმუნებული ხართ რომ გსურთ წაშალოთ <span className="font-medium">{deleteTarget.firstName} {deleteTarget.lastName}</span>?</div>
-            <Field label="წაშლის მიზეზი *">
-              <Input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="მიუთითეთ მიზეზი" />
-            </Field>
-            <div className="flex gap-2 pt-2 justify-end">
-              <Button variant="secondary" onClick={() => setDeleteTarget(null)}>გაუქმება</Button>
-              <Button variant="danger" onClick={confirmDelete}><Trash2 size={14} /> წაშლა</Button>
+            <div className="text-xs text-slate-500">
+              ელფოსტა: {codeTarget.email || 'არ არის მითითებული'} · ტელეფონი: {codeTarget.phone || 'არ არის მითითებული'}
             </div>
           </div>
         </Modal>
@@ -401,10 +357,22 @@ export function Employees() {
 
 type ChildDraft = Child & { _new?: boolean };
 type ChildErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone', string>>;
-type ChildStatus = 'active' | 'inactive' | 'closed';
+type ChildTableFilters = {
+  personalNumber: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  parentName: string;
+  lastVisitMonth: string;
+  status: '' | ChildStatus;
+};
+type ChildStatus = 'active' | 'passive' | 'suspended';
 
 function computeChildStatus(c: Child): ChildStatus {
-  return c.computedStatus ?? (c.active ? 'active' : 'inactive');
+  if (c.computedStatus === 'active' || c.computedStatus === 'passive' || c.computedStatus === 'suspended') {
+    return c.computedStatus;
+  }
+  return c.active ? 'active' : 'suspended';
 }
 function childAge(birthDate?: string): number | null {
   if (!birthDate) return null;
@@ -418,6 +386,17 @@ function daysSince(d?: string | null): number | null {
   const dt = new Date(d);
   if (isNaN(dt.getTime())) return null;
   return Math.floor((Date.now() - dt.getTime()) / (24 * 3600 * 1000));
+}
+function formatVisitMonth(value?: string | null): string {
+  if (!value) return '';
+  const [year, month] = value.slice(0, 10).split('-');
+  const monthNames = [
+    '', 'იანვარი', 'თებერვალი', 'მარტი', 'აპრილი', 'მაისი', 'ივნისი',
+    'ივლისი', 'აგვისტო', 'სექტემბერი', 'ოქტომბერი', 'ნოემბერი', 'დეკემბერი',
+  ];
+  const monthIndex = Number(month);
+  if (!year || !monthNames[monthIndex]) return value;
+  return `${year} ${monthNames[monthIndex]}`;
 }
 // Pretty-prints "+995 5XX XX XX XX" from any digit input
 function formatPhone(p?: string): string {
@@ -436,9 +415,24 @@ function childName(c: Child): { first: string; last: string; full: string } {
   return { first: sp.first, last: sp.last, full: c.fullName ?? '' };
 }
 function statusBadge(s: ChildStatus): React.ReactNode {
-  if (s === 'active') return <Badge tone="green">აქტიური</Badge>;
-  if (s === 'inactive') return <Badge tone="slate">არააქტიური</Badge>;
-  return <Badge tone="violet">დახურული</Badge>;
+  const labels: Record<ChildStatus, string> = {
+    active: 'აქტიური',
+    passive: 'პასიური',
+    suspended: 'შეჩერებული',
+  };
+  const colors: Record<ChildStatus, string> = {
+    active: '#10B981',
+    passive: '#F59E0B',
+    suspended: '#7C3AED',
+  };
+  return (
+    <span
+      className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium text-white"
+      style={{ backgroundColor: colors[s] }}
+    >
+      {labels[s]}
+    </span>
+  );
 }
 
 // ----- Children Excel upload modal (UPSERT) ----------------------------------
@@ -600,13 +594,18 @@ export function Children() {
   const { children, loadBasics, upsertChild, setChildren } = useStore();
   const actor = useActor();
 
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'' | ChildStatus>('');
-  const [ageMin, setAgeMin] = useState('');
-  const [ageMax, setAgeMax] = useState('');
+  const [filters, setFilters] = useState<ChildTableFilters>({
+    personalNumber: '',
+    firstName: '',
+    lastName: '',
+    phone: '',
+    parentName: '',
+    lastVisitMonth: '',
+    status: '',
+  });
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
-  const [sortBy, setSortBy] = useState<'personalNumber' | 'fullName' | 'birthDate' | 'lastVisitDate' | 'status'>('personalNumber');
+  const [sortBy, setSortBy] = useState<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone' | 'parentName' | 'lastVisitMonth' | 'status'>('personalNumber');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const [editing, setEditing] = useState<ChildDraft | null>(null);
@@ -621,37 +620,33 @@ export function Children() {
 
   const canManage = api.canManageReference(actor.role);
   const canDelete = api.canDelete(actor.role);
+  const setFilter = <K extends keyof ChildTableFilters>(key: K, value: ChildTableFilters[K]) => {
+    setFilters(prev => ({ ...prev, [key]: value }));
+    setPage(1);
+  };
 
   const filtered = (() => {
-    const q = search.trim().toLowerCase();
-    const ageMinNum = ageMin === '' ? null : Number(ageMin);
-    const ageMaxNum = ageMax === '' ? null : Number(ageMax);
     let rows = children.filter(c => {
       const nm = childName(c);
-      if (q) {
-        const phoneDigits = (c.phone ?? '').replace(/\D/g, '');
-        const parent = (c.parentName ?? '').toLowerCase();
-        const hit =
-          c.personalNumber.toLowerCase().includes(q) ||
-          nm.first.toLowerCase().includes(q) ||
-          nm.last.toLowerCase().includes(q) ||
-          nm.full.toLowerCase().includes(q) ||
-          phoneDigits.includes(q.replace(/\D/g, '')) ||
-          parent.includes(q);
-        if (!hit) return false;
-      }
-      if (statusFilter && computeChildStatus(c) !== statusFilter) return false;
-      const age = childAge(c.birthDate);
-      if (ageMinNum !== null && (age === null || age < ageMinNum)) return false;
-      if (ageMaxNum !== null && (age === null || age > ageMaxNum)) return false;
+      const lastVisit = c.lastVisitMonth ?? c.lastVisitDate ?? '';
+      if (!includesFilter(c.personalNumber, filters.personalNumber)) return false;
+      if (!includesFilter(nm.first, filters.firstName)) return false;
+      if (!includesFilter(nm.last, filters.lastName)) return false;
+      if (!includesFilter(c.phone, filters.phone)) return false;
+      if (!includesFilter(c.parentName, filters.parentName)) return false;
+      if (!includesFilter(`${lastVisit} ${formatVisitMonth(lastVisit)}`, filters.lastVisitMonth)) return false;
+      if (filters.status && computeChildStatus(c) !== filters.status) return false;
       return true;
     });
     rows = [...rows].sort((a, b) => {
       const pick = (c: Child): string => {
-        if (sortBy === 'fullName') return childName(c).full.toLowerCase();
+        if (sortBy === 'firstName') return childName(c).first.toLowerCase();
+        if (sortBy === 'lastName') return childName(c).last.toLowerCase();
         if (sortBy === 'status') return computeChildStatus(c);
-        if (sortBy === 'lastVisitDate') return c.lastVisitDate ?? '';
+        if (sortBy === 'lastVisitMonth') return c.lastVisitMonth ?? c.lastVisitDate ?? '';
         if (sortBy === 'birthDate') return c.birthDate ?? '';
+        if (sortBy === 'phone') return c.phone ?? '';
+        if (sortBy === 'parentName') return c.parentName ?? '';
         return c.personalNumber;
       };
       const av = pick(a);
@@ -677,8 +672,8 @@ export function Children() {
       id: '', personalNumber: '', fullName: '',
       firstName: '', lastName: '', birthDate: '',
       parentName: '', phone: '+995 ', address: '', note: '',
-      lastVisitDate: null, isForeigner: false,
-      computedStatus: 'active', active: true, _new: true,
+      lastVisitDate: null, lastVisitMonth: null, isForeigner: false,
+      computedStatus: 'suspended', active: false, _new: true,
     });
   };
 
@@ -730,7 +725,8 @@ export function Children() {
       const payload: Child = {
         ...editing,
         fullName: composed || editing.fullName,
-        active: (editing.computedStatus ?? (editing.active ? 'active' : 'inactive')) === 'active',
+        computedStatus: computeChildStatus(editing),
+        active: computeChildStatus(editing) === 'active',
       };
       // Optimistic store update — works in demo mode and reflects instantly when connected
       upsertChild({ ...payload, id: payload.id || `c_${Date.now()}` });
@@ -758,8 +754,7 @@ export function Children() {
         await api.deleteChild(deleteTarget, actor.pn);
         await loadBasics();
       } else {
-        // Demo: deactivate via store (real soft-delete would happen server-side)
-        upsertChild({ ...deleteTarget, active: false, computedStatus: 'closed' });
+        upsertChild({ ...deleteTarget, active: false, computedStatus: 'suspended' });
       }
       notify('ok', 'წაშლილია');
       setDeleteTarget(null);
@@ -792,10 +787,11 @@ export function Children() {
   );
 
   const lastVisitCell = (c: Child) => {
-    if (!c.lastVisitDate) return <span className="text-slate-400">—</span>;
-    const d = daysSince(c.lastVisitDate);
+    const value = c.lastVisitMonth ?? c.lastVisitDate;
+    if (!value) return <span className="text-slate-400">—</span>;
+    const d = daysSince(value);
     const stale = d !== null && d > 30;
-    return <span className={`font-mono text-xs ${stale ? 'text-orange-600 font-medium' : ''}`}>{c.lastVisitDate}</span>;
+    return <span className={`text-xs ${stale ? 'text-orange-600 font-medium' : ''}`}>{formatVisitMonth(value)}</span>;
   };
 
   return (
@@ -809,37 +805,6 @@ export function Children() {
         </div>
       ) : undefined} />
 
-      <div className="flex flex-wrap gap-2 mb-4 items-center">
-        <div className="relative">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <Input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }}
-                 placeholder="ძიება: პ/ნ, სახელი, გვარი, ტელ., მშობელი"
-                 className="pl-9 w-full sm:w-96" />
-        </div>
-        <Select value={statusFilter} onChange={e => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}>
-          <option value="">ყველა სტატუსი</option>
-          <option value="active">აქტიური</option>
-          <option value="inactive">არააქტიური</option>
-          <option value="closed">დახურული</option>
-        </Select>
-        <div className="flex items-center gap-1 text-sm text-slate-600">
-          <span>ასაკი:</span>
-          <Input type="number" min={0} max={120} value={ageMin}
-                 onChange={e => { setAgeMin(e.target.value); setPage(1); }}
-                 className="w-16" placeholder="from" />
-          <span>–</span>
-          <Input type="number" min={0} max={120} value={ageMax}
-                 onChange={e => { setAgeMax(e.target.value); setPage(1); }}
-                 className="w-16" placeholder="to" />
-        </div>
-        <div className="ml-auto flex items-center gap-2 text-sm text-slate-600">
-          <span>გვერდზე</span>
-          <Select value={pageSize} onChange={e => { setPageSize(+e.target.value); setPage(1); }}>
-            <option value={10}>10</option><option value={25}>25</option><option value={50}>50</option>
-          </Select>
-        </div>
-      </div>
-
       <Card>
         {filtered.length === 0 ? <Empty text={t('no_data')} /> : (
           <>
@@ -848,12 +813,53 @@ export function Children() {
               <Table>
                 <thead>
                   <tr>
-                    <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>{t('personal_number')}{sortIcon('personalNumber')}</span></Th>
-                    <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('fullName')}>სახელი, გვარი{sortIcon('fullName')}</span></Th>
-                    <Th>ტელეფონი</Th>
-                    <Th>მშობელი</Th>
-                    <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('lastVisitDate')}>ბოლო ვიზიტი{sortIcon('lastVisitDate')}</span></Th>
-                    <Th><span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>სტატუსი{sortIcon('status')}</span></Th>
+                    <Th>
+                      <div className="space-y-1 min-w-36">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>{t('personal_number')}{sortIcon('personalNumber')}</span>
+                        <Input value={filters.personalNumber} onChange={e => setFilter('personalNumber', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                      </div>
+                    </Th>
+                    <Th>
+                      <div className="space-y-1 min-w-32">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('firstName')}>სახელი{sortIcon('firstName')}</span>
+                        <Input value={filters.firstName} onChange={e => setFilter('firstName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                      </div>
+                    </Th>
+                    <Th>
+                      <div className="space-y-1 min-w-32">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('lastName')}>გვარი{sortIcon('lastName')}</span>
+                        <Input value={filters.lastName} onChange={e => setFilter('lastName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                      </div>
+                    </Th>
+                    <Th>
+                      <div className="space-y-1 min-w-32">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('phone')}>ტელეფონი{sortIcon('phone')}</span>
+                        <Input value={filters.phone} onChange={e => setFilter('phone', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                      </div>
+                    </Th>
+                    <Th>
+                      <div className="space-y-1 min-w-36">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('parentName')}>მშობელი{sortIcon('parentName')}</span>
+                        <Input value={filters.parentName} onChange={e => setFilter('parentName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                      </div>
+                    </Th>
+                    <Th>
+                      <div className="space-y-1 min-w-36">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('lastVisitMonth')}>ბოლო ვიზიტი{sortIcon('lastVisitMonth')}</span>
+                        <Input value={filters.lastVisitMonth} onChange={e => setFilter('lastVisitMonth', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
+                      </div>
+                    </Th>
+                    <Th>
+                      <div className="space-y-1 min-w-36">
+                        <span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>სტატუსი{sortIcon('status')}</span>
+                        <Select value={filters.status} onChange={e => setFilter('status', e.target.value as ChildTableFilters['status'])} className="h-8 text-xs">
+                          <option value="">ყველა</option>
+                          <option value="active">აქტიური</option>
+                          <option value="passive">პასიური</option>
+                          <option value="suspended">შეჩერებული</option>
+                        </Select>
+                      </div>
+                    </Th>
                     <Th>{t('actions')}</Th>
                   </tr>
                 </thead>
@@ -868,7 +874,8 @@ export function Children() {
                           {c.personalNumber}
                           {c.isForeigner && <span className="ml-2 text-[10px] text-amber-700 bg-amber-50 px-1 rounded">FOREIGN</span>}
                         </Td>
-                        <Td>{nm.full || '—'}</Td>
+                        <Td>{nm.first || '—'}</Td>
+                        <Td>{nm.last || '—'}</Td>
                         <Td className="text-slate-700">{formatPhone(c.phone) || '—'}</Td>
                         <Td className="text-slate-700">{c.parentName || '—'}</Td>
                         <Td>{lastVisitCell(c)}</Td>
@@ -911,7 +918,15 @@ export function Children() {
         )}
         {filtered.length > 0 && (
           <div className="flex items-center justify-between px-4 py-3 text-sm text-slate-600 border-t border-slate-100">
-            <div>სულ: {filtered.length}</div>
+            <div className="flex items-center gap-3">
+              <span>სულ: {filtered.length}</span>
+              <span className="flex items-center gap-2">
+                გვერდზე
+                <Select value={pageSize} onChange={e => { setPageSize(+e.target.value); setPage(1); }} className="h-8 text-xs">
+                  <option value={10}>10</option><option value={25}>25</option><option value={50}>50</option>
+                </Select>
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <Button variant="secondary" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>უკან</Button>
               <span>გვერდი {page} / {totalPages}</span>
@@ -974,14 +989,10 @@ export function Children() {
                 className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600" />
             </Field>
             {!editing._new && (
-              <Field label="სტატუსი">
-                <Select value={editing.computedStatus ?? (editing.active ? 'active' : 'inactive')}
-                  onChange={e => setEditing({ ...editing, computedStatus: e.target.value as ChildStatus })}>
-                  <option value="active">აქტიური</option>
-                  <option value="inactive">არააქტიური</option>
-                  <option value="closed">დახურული</option>
-                </Select>
-              </Field>
+              <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-sm font-medium text-slate-600">სტატუსი</span>
+                {statusBadge(computeChildStatus(editing))}
+              </div>
             )}
             <div className="flex gap-2 pt-2 justify-end">
               <Button variant="secondary" onClick={() => setEditing(null)} disabled={busy}>{t('close')}</Button>
@@ -1103,10 +1114,10 @@ export function Children() {
 
 export function ReferenceData() {
   const t = useT();
-  const { programs, funders, statuses, loadBasics } = useStore();
+  const { programs, funders, statuses, visitTimes, loadBasics } = useStore();
   const actor = useActor();
   const [tab, setTab] = useState<api.RefKind>('programs');
-  const data = tab === 'programs' ? programs : tab === 'funders' ? funders : statuses;
+  const data = tab === 'programs' ? programs : tab === 'funders' ? funders : tab === 'statuses' ? statuses : visitTimes;
   const [editing, setEditing] = useState<(RefItem & { _new?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
@@ -1163,8 +1174,13 @@ export function ReferenceData() {
           <Plus size={16} /> {t('add')}
         </Button>) : undefined} />
       <div className="flex gap-2 mb-4">
-        {([['programs', 'programs_tab'], ['funders', 'funders_tab'], ['statuses', 'statuses_tab']] as const).map(([k, labelKey]) => (
-          <button key={k} onClick={() => setTab(k)} className={`px-4 py-2 rounded-md text-sm font-medium ${tab === k ? 'bg-teal-700 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{t(labelKey)}</button>
+        {([
+          ['programs', t('programs_tab')],
+          ['funders', t('funders_tab')],
+          ['statuses', t('statuses_tab')],
+          ['visit_times', 'ვიზიტის დრო'],
+        ] as const).map(([k, label]) => (
+          <button key={k} onClick={() => setTab(k)} className={`px-4 py-2 rounded-md text-sm font-medium ${tab === k ? 'bg-teal-700 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{label}</button>
         ))}
       </div>
       <Card>
@@ -1183,7 +1199,7 @@ export function ReferenceData() {
         </Table>)}
       </Card>
       {editing && (
-        <Modal title={t(tab === 'programs' ? 'programs_tab' : tab === 'funders' ? 'funders_tab' : 'statuses_tab')} onClose={() => setEditing(null)}>
+        <Modal title={tab === 'visit_times' ? 'ვიზიტის დრო' : t(tab === 'programs' ? 'programs_tab' : tab === 'funders' ? 'funders_tab' : 'statuses_tab')} onClose={() => setEditing(null)}>
           <div className="space-y-3">
             <Field label={t('code')}><Input value={editing.code} onChange={e => setEditing({ ...editing, code: e.target.value })} /></Field>
             <Field label={t('name')}><Input value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} /></Field>
@@ -1214,15 +1230,54 @@ export function ReferenceData() {
 
 export function Tariffs() {
   const t = useT();
-  const { tariffs, employees, programs, funders, statuses, loadBasics } = useStore();
+  const { tariffs, employees, programs, funders, statuses, visitTimes, loadBasics } = useStore();
   const actor = useActor();
   const [editing, setEditing] = useState<(Tariff & { _new?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
   const [history, setHistory] = useState<Tariff[]>([]);
+  const [filters, setFilters] = useState({
+    personalNumber: '',
+    firstName: '',
+    lastName: '',
+    programCode: '',
+    funderCode: '',
+    statusCode: '',
+    visitTime: '',
+    price: '',
+    validFrom: '',
+    active: '',
+  });
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
   const canManage = api.canManageReference(actor.role);
+  const programName = (code: string) => programs.find(p => p.code === code)?.name ?? code;
+  const funderName = (code: string) => funders.find(p => p.code === code)?.name ?? code;
+  const statusName = (code: string) => statuses.find(p => p.code === code)?.name ?? code;
+  const visitTimeOptions = (visitTimes.filter(x => x.state === 'active').length > 0 ? visitTimes.filter(x => x.state === 'active') : VISIT_TIME_OPTIONS.map(value => ({ id: value, code: value, name: value, state: 'active' as const })))
+    .map(x => x.name || x.code);
+  const updateFilter = (key: keyof typeof filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
+  const contains = (value: string | number | null | undefined, needle: string) =>
+    String(value ?? '').toLowerCase().includes(needle.trim().toLowerCase());
+  const employeeName = (personalNumber: string) => {
+    const employee = employees.find(e => e.personalNumber === personalNumber);
+    return effectiveName(employee ?? { fullName: '' });
+  };
+  const filteredTariffs = tariffs.filter(tariff => {
+    const name = employeeName(tariff.personalNumber);
+    return (
+      contains(tariff.personalNumber, filters.personalNumber) &&
+      contains(name.first, filters.firstName) &&
+      contains(name.last, filters.lastName) &&
+      (!filters.programCode || tariff.programCode === filters.programCode) &&
+      (!filters.funderCode || tariff.funderCode === filters.funderCode) &&
+      (!filters.statusCode || tariff.statusCode === filters.statusCode) &&
+      (!filters.visitTime || tariff.visitTime === filters.visitTime) &&
+      contains(Number(tariff.price || 0).toFixed(2), filters.price) &&
+      contains(tariff.validFrom, filters.validFrom) &&
+      (!filters.active || String(tariff.active) === filters.active)
+    );
+  });
 
   useEffect(() => {
     if (editing && !editing._new && editing.personalNumber && editing.programCode && editing.funderCode && editing.statusCode) {
@@ -1266,28 +1321,114 @@ export function Tariffs() {
   return (
     <div>
       <PageHeader title={t('tariffs')} subtitle={t('tariffs_key_subtitle')} actions={canManage ? (
-        <Button onClick={() => setEditing({ id: '', personalNumber: '', programCode: '', funderCode: '', statusCode: '', price: 0, active: true, validFrom: new Date().toISOString().slice(0,10), _new: true })}>
+        <Button onClick={() => setEditing({ id: '', personalNumber: '', programCode: '', funderCode: '', statusCode: '', visitTime: '', price: 0, active: true, validFrom: new Date().toISOString().slice(0,10), _new: true })}>
           <Plus size={16} /> {t('add')}
         </Button>) : undefined} />
       <Card>
         {tariffs.length === 0 ? <Empty text={t('no_data')} /> : (
         <Table>
-          <thead><tr><Th>{t('personal_number')}</Th><Th>{t('program')}</Th><Th>{t('funder')}</Th><Th>{t('status')}</Th><Th>{t('price')}</Th><Th>ძალაშია თარიღიდან</Th><Th>{t('state')}</Th></tr></thead>
+          <thead><tr>
+            <Th>
+              <div className="space-y-1 min-w-36">
+                <div>{t('personal_number')}</div>
+                <Input value={filters.personalNumber} onChange={e => updateFilter('personalNumber', e.target.value)} className="w-full h-8 py-1 text-xs" />
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-32">
+                <div>სახელი</div>
+                <Input value={filters.firstName} onChange={e => updateFilter('firstName', e.target.value)} className="w-full h-8 py-1 text-xs" />
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-32">
+                <div>გვარი</div>
+                <Input value={filters.lastName} onChange={e => updateFilter('lastName', e.target.value)} className="w-full h-8 py-1 text-xs" />
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-44">
+                <div>{t('program')}</div>
+                <Select value={filters.programCode} onChange={e => updateFilter('programCode', e.target.value)} className="w-full h-8 py-1 text-xs">
+                  <option value="">ყველა</option>
+                  {programs.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
+                </Select>
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-44">
+                <div>{t('funder')}</div>
+                <Select value={filters.funderCode} onChange={e => updateFilter('funderCode', e.target.value)} className="w-full h-8 py-1 text-xs">
+                  <option value="">ყველა</option>
+                  {funders.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
+                </Select>
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-36">
+                <div>{t('status')}</div>
+                <Select value={filters.statusCode} onChange={e => updateFilter('statusCode', e.target.value)} className="w-full h-8 py-1 text-xs">
+                  <option value="">ყველა</option>
+                  {statuses.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
+                </Select>
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-28">
+                <div>ვიზიტის დრო</div>
+                <Select value={filters.visitTime} onChange={e => updateFilter('visitTime', e.target.value)} className="w-full h-8 py-1 text-xs">
+                  <option value="">ყველა</option>
+                  {visitTimeOptions.map(value => <option key={value} value={value}>{value}</option>)}
+                </Select>
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-24">
+                <div>{t('price')}</div>
+                <Input value={filters.price} onChange={e => updateFilter('price', e.target.value)} className="w-full h-8 py-1 text-xs" />
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-32">
+                <div>ძალაშია თარიღიდან</div>
+                <Input value={filters.validFrom} onChange={e => updateFilter('validFrom', e.target.value)} className="w-full h-8 py-1 text-xs" />
+              </div>
+            </Th>
+            <Th>
+              <div className="space-y-1 min-w-28">
+                <div>{t('state')}</div>
+                <Select value={filters.active} onChange={e => updateFilter('active', e.target.value)} className="w-full h-8 py-1 text-xs">
+                  <option value="">ყველა</option>
+                  <option value="true">{t('active')}</option>
+                  <option value="false">{t('inactive')}</option>
+                </Select>
+              </div>
+            </Th>
+          </tr></thead>
           <tbody>
-            {tariffs.map(x => {
+            {filteredTariffs.map(x => {
               const emp = employees.find(e => e.personalNumber === x.personalNumber);
+              const name = effectiveName(emp ?? { fullName: '' });
               return (
                 <tr key={x.id} className="hover:bg-slate-50 cursor-pointer" onClick={() => canManage && setEditing(x)}>
-                  <Td className="font-mono text-xs">{x.personalNumber}<div className="text-slate-500">{emp?.fullName}</div></Td>
-                  <Td>{x.programCode}</Td>
-                  <Td>{x.funderCode}</Td>
-                  <Td>{x.statusCode}</Td>
-                  <Td className="font-medium">{x.price.toFixed(2)}</Td>
+                  <Td className="font-mono text-xs">{x.personalNumber}</Td>
+                  <Td>{name.first || '—'}</Td>
+                  <Td>{name.last || '—'}</Td>
+                  <Td>{programName(x.programCode)}</Td>
+                  <Td>{funderName(x.funderCode)}</Td>
+                  <Td>{statusName(x.statusCode)}</Td>
+                  <Td>{x.visitTime || '—'}</Td>
+                  <Td className="font-medium">{Number(x.price || 0).toFixed(2)}</Td>
                   <Td className="font-mono text-xs">{x.validFrom ?? '—'}</Td>
                   <Td>{x.active ? <Badge tone="green">{t('active')}</Badge> : <Badge tone="slate">{t('inactive')}</Badge>}</Td>
                 </tr>
               );
             })}
+            {filteredTariffs.length === 0 && (
+              <tr>
+                <td className="px-4 py-6 border-b border-slate-100 text-center text-slate-400" colSpan={10}>{t('no_data')}</td>
+              </tr>
+            )}
           </tbody>
         </Table>)}
       </Card>
@@ -1315,20 +1456,26 @@ export function Tariffs() {
                 <option value="">{t('dash_placeholder')}</option>{statuses.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
               </Select>
             </Field>
+            <Field label="ვიზიტის დრო">
+              <Select value={editing.visitTime ?? ''} onChange={e => setEditing({ ...editing, visitTime: e.target.value })}>
+                <option value="">{t('dash_placeholder')}</option>
+                {visitTimeOptions.map(value => <option key={value} value={value}>{value}</option>)}
+              </Select>
+            </Field>
             <Field label={t('price')}><Input type="number" value={editing.price} onChange={e => setEditing({ ...editing, price: +e.target.value })} /></Field>
-            <Field label="ძალაშია თარიღიდან"><Input type="date" value={editing.validFrom ?? ''} onChange={e => setEditing({ ...editing, validFrom: e.target.value })} /></Field>
+            <Field label="ფასის ძალაში შესვლის თარიღი"><Input type="date" value={editing.validFrom ?? ''} onChange={e => setEditing({ ...editing, validFrom: e.target.value })} /></Field>
             {!editing._new && history.length > 0 && (
               <div className="pt-2">
                 <div className="text-xs font-medium text-slate-600 mb-1">ტარიფის ისტორია</div>
                 <div className="border border-slate-200 rounded-md overflow-hidden text-xs">
-                  <div className="grid grid-cols-3 bg-slate-50 px-3 py-1 font-medium text-slate-600">
+                  <div className="grid grid-cols-[88px_minmax(170px,1fr)_120px] bg-slate-50 px-3 py-1 font-medium text-slate-600">
                     <div>ფასი</div><div>ძალაშია</div><div>სტატუსი</div>
                   </div>
                   {history.map(h => (
-                    <div key={h.id} className="grid grid-cols-3 px-3 py-1 border-t border-slate-100">
-                      <div className="font-medium">{h.price.toFixed(2)}</div>
-                      <div className="font-mono">{h.validFrom ?? '—'} → {h.validTo ?? '…'}</div>
-                      <div>{h.validTo ? <Badge tone="slate">დახურული</Badge> : <Badge tone="green">მიმდინარე</Badge>}</div>
+                    <div key={h.id} className="grid grid-cols-[88px_minmax(170px,1fr)_120px] items-center px-3 py-1 border-t border-slate-100">
+                      <div className="font-medium">{Number(h.price || 0).toFixed(2)}</div>
+                      <div className="font-mono whitespace-nowrap">{h.validFrom ?? '—'} → {h.validTo ?? '…'}</div>
+                      <div className="text-left">{h.validTo ? <Badge tone="slate">დახურული</Badge> : <Badge tone="green">მიმდინარე</Badge>}</div>
                     </div>
                   ))}
                 </div>

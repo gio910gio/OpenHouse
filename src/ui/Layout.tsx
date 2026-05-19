@@ -2,7 +2,7 @@ import { ReactNode, useState } from 'react';
 import {
   LayoutDashboard, Users, Baby, BookOpen, Calculator, CalendarDays, FileSpreadsheet,
   GitCompare, AlertTriangle, Lock, FileBarChart, Wallet, ScrollText, Settings, Bell,
-  LogOut, Menu, ChevronDown, Copy, UserCog, Receipt, Banknote, History, FileStack,
+  LogOut, Menu, ChevronDown, UserCog, Receipt, Banknote, History, FileStack,
   Package, Coins, PiggyBank,
 } from 'lucide-react';
 import { useStore } from '../store';

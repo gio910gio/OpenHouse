@@ -14,6 +14,12 @@ export interface Employee {
   status?: UserStatus;
   lastLoginAt?: string | null;
   failedLoginAttempts?: number;
+  manualDisabled?: boolean;
+  manualDisabledAt?: string | null;
+  manualDisabledBy?: string | null;
+  autoDisabled?: boolean;
+  autoDisabledAt?: string | null;
+  autoDisabledReason?: string | null;
   role: Role;
   managerPn?: string;
   active: boolean;
@@ -50,6 +56,17 @@ export interface FixedSalaryVersion {
   createdAt: string;
 }
 
+export type EmploymentPeriod = {
+  id: string;
+  employeeId: string;
+  hireDate: string;
+  leaveDate: string | null;
+  leaveReason: string;
+  comment: string;
+  createdBy: string | null;
+  createdAt: string;
+};
+
 export interface Child {
   id: string;
   personalNumber: string;
@@ -62,8 +79,9 @@ export interface Child {
   address?: string;
   note?: string;
   lastVisitDate?: string | null;
+  lastVisitMonth?: string | null;
   isForeigner?: boolean;
-  computedStatus?: 'active' | 'inactive' | 'closed';
+  computedStatus?: 'active' | 'passive' | 'suspended';
   active: boolean;
 }
 
@@ -80,6 +98,7 @@ export interface Tariff {
   programCode: string;
   funderCode: string;
   statusCode: string;
+  visitTime?: string | null;
   price: number;
   active: boolean;
   validFrom?: string;
@@ -111,9 +130,11 @@ export interface ReportItem {
   id: string;
   reportId: string;
   childPn: string;
+  tariffId?: string | null;
   programCode: string;
   funderCode: string;
   statusCode: string;
+  visitTime?: string | null;
   visits: number;
   price: number;
   overridePrice: boolean;

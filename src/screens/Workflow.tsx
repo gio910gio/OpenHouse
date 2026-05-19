@@ -15,7 +15,7 @@ const KIND_LABEL: Record<DeviationKind, string> = {
 
 export function Comparison() {
   const t = useT();
-  const { deviations, employees, children, runComparison, resolveDeviation, currentUserPn } = useStore();
+  const { deviations, employees, children, runComparison, resolveDeviation } = useStore();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -197,7 +197,7 @@ export function MonthClosing() {
 
 export function MonthlyReport() {
   const t = useT();
-  const { reports, employees, children, payroll } = useStore();
+  const { reports, employees, children } = useStore();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -296,7 +296,7 @@ export function Payroll() {
       <Card>
         {list.length === 0 ? <Empty text={t('no_data')} /> : (
           <Table>
-            <thead><tr><Th>{t('name')}</Th><Th>{t('gross')}</Th><Th>{t('pension')}</Th><Th>{t('income_tax')}</Th><Th>{t('net')}</Th><Th></Th></tr></thead>
+            <thead><tr><Th>{t('name')}</Th><Th>{t('gross')}</Th><Th>{t('pension')}</Th><Th>{t('income_tax')}</Th><Th>{t('net')}</Th><Th>{' '}</Th></tr></thead>
             <tbody>
               {list.map(p => {
                 const emp = employees.find(e => e.personalNumber === p.employeePn);

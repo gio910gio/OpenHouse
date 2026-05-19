@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion } from '../types';
+import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, MonthlyPlan, PlanItem, Report, ReportItem } from '../types';
 
 export function splitFullName(fullName: string): { first: string; last: string } {
   const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
@@ -12,6 +12,7 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
   const dbFirst = (r.first_name as string | null) ?? '';
   const dbLast = (r.last_name as string | null) ?? '';
   const dbFull = (r.full_name as string | null) ?? '';
+  const computedAutoDisabled = shouldAutoDisable((r.leave_date as string | null) ?? null);
   let firstName = dbFirst;
   let lastName = dbLast;
   if (!firstName && !lastName && dbFull) {
@@ -32,6 +33,12 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
     status: ((r.status as Employee['status']) ?? (r.active ? 'active' : 'inactive')),
     lastLoginAt: (r.last_login_at as string | null) ?? null,
     failedLoginAttempts: Number(r.failed_login_attempts ?? 0),
+    manualDisabled: !!r.manual_disabled,
+    manualDisabledAt: (r.manual_disabled_at as string | null) ?? null,
+    manualDisabledBy: (r.manual_disabled_by as string | null) ?? null,
+    autoDisabled: !!r.auto_disabled || computedAutoDisabled,
+    autoDisabledAt: ((r.auto_disabled_at as string | null) ?? (computedAutoDisabled ? new Date().toISOString() : null)),
+    autoDisabledReason: ((r.auto_disabled_reason as string | null) ?? (computedAutoDisabled ? 'წასვლიდან 3 თვე გავიდა' : null)),
     role: (r.role as Role) ?? 'specialist',
     managerPn: r.manager_id ? pnById.get(r.manager_id as string) : undefined,
     active: !!r.active,
@@ -50,13 +57,29 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
 }
 
 function mapChild(r: Record<string, unknown>): Child {
+  const computedStatus = (r.computed_status as Child['computedStatus'] | null) ?? 'suspended';
+  const lastVisitMonth = (r.last_visit_month as string | null) ?? null;
   return {
     id: r.id as string,
     personalNumber: r.personal_number as string,
     fullName: (r.full_name as string) ?? '',
     birthDate: (r.birth_date as string | null) ?? undefined,
-    active: !!r.active,
+    lastVisitDate: lastVisitMonth,
+    lastVisitMonth,
+    computedStatus,
+    active: computedStatus === 'active',
   };
+}
+
+function shouldAutoDisable(leaveDate?: string | null): boolean {
+  if (!leaveDate) return false;
+  const left = new Date(`${leaveDate.slice(0, 7)}-01T00:00:00`);
+  if (Number.isNaN(left.getTime())) return false;
+  const cutoff = new Date(left);
+  cutoff.setMonth(cutoff.getMonth() + 3);
+  const today = new Date();
+  const currentMonth = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return currentMonth >= cutoff;
 }
 
 function mapRef(r: Record<string, unknown>): RefItem {
@@ -75,6 +98,7 @@ function mapTariff(r: Record<string, unknown>): Tariff {
     programCode: r.program_code as string,
     funderCode: r.funder_code as string,
     statusCode: r.status_code as string,
+    visitTime: (r.visit_time as string | null) ?? null,
     price: Number(r.price ?? 0),
     active: !!r.active,
     validFrom: (r.valid_from as string | null) ?? undefined,
@@ -82,12 +106,99 @@ function mapTariff(r: Record<string, unknown>): Tariff {
   };
 }
 
+function mapPlanItem(r: Record<string, unknown>): PlanItem {
+  return {
+    id: r.id as string,
+    planId: r.plan_id as string,
+    childPn: r.child_pn as string,
+    programCode: r.program_code as string,
+    funderCode: r.funder_code as string,
+    statusCode: r.status_code as string,
+    visits: Number(r.visits ?? 0),
+    price: Number(r.price ?? 0),
+  };
+}
+
+export const DEFAULT_VISIT_TIMES: RefItem[] = [
+  { id: 'visit-time-60', code: '1 სთ', name: '1 სთ', state: 'active' },
+  { id: 'visit-time-45', code: '45 წთ', name: '45 წთ', state: 'active' },
+  { id: 'visit-time-40', code: '40 წთ', name: '40 წთ', state: 'active' },
+  { id: 'visit-time-30', code: '30 წთ', name: '30 წთ', state: 'active' },
+];
+
+function mapMonthlyPlan(r: Record<string, unknown>, items: PlanItem[]): MonthlyPlan {
+  return {
+    id: r.id as string,
+    year: Number(r.year),
+    month: Number(r.month),
+    employeePn: r.employee_pn as string,
+    managerPn: (r.manager_pn as string | null) ?? '',
+    state: (r.state as MonthlyPlan['state']) ?? 'draft',
+    items,
+  };
+}
+
+function mapReportItem(r: Record<string, unknown>): ReportItem {
+  return {
+    id: r.id as string,
+    reportId: r.report_id as string,
+    childPn: r.child_pn as string,
+    tariffId: (r.tariff_id as string | null) ?? null,
+    programCode: r.program_code as string,
+    funderCode: r.funder_code as string,
+    statusCode: r.status_code as string,
+    visitTime: (r.visit_time as string | null) ?? null,
+    visits: Number(r.visits ?? 0),
+    price: Number(r.price ?? 0),
+    overridePrice: !!r.override_price,
+    correctionMode: !!r.correction_mode,
+  };
+}
+
+function mapReport(r: Record<string, unknown>, items: ReportItem[]): Report {
+  return {
+    id: r.id as string,
+    year: Number(r.year),
+    month: Number(r.month),
+    employeePn: r.employee_pn as string,
+    state: (r.state as Report['state']) ?? 'draft',
+    items,
+  };
+}
+
 export async function getEmployees(): Promise<Employee[]> {
   const { data, error } = await supabase.from('employees').select('*').is('deleted_at', null).order('created_at');
   if (error) throw error;
   const rows = data ?? [];
+  void persistComputedAutoDisabled(rows);
   const pnById = new Map<string, string>(rows.map(r => [r.id as string, r.personal_number as string]));
   return rows.map(r => mapEmployee(r, pnById));
+}
+
+async function persistComputedAutoDisabled(rows: Record<string, unknown>[]) {
+  const idsToDisable = rows
+    .filter(r => !r.auto_disabled && shouldAutoDisable((r.leave_date as string | null) ?? null))
+    .map(r => r.id as string)
+    .filter(Boolean);
+  if (idsToDisable.length > 0) {
+    await supabase.from('employees').update({
+      auto_disabled: true,
+      auto_disabled_at: new Date().toISOString(),
+      auto_disabled_reason: 'წასვლიდან 3 თვე გავიდა',
+    }).in('id', idsToDisable);
+  }
+
+  const idsToEnable = rows
+    .filter(r => r.auto_disabled && !r.leave_date)
+    .map(r => r.id as string)
+    .filter(Boolean);
+  if (idsToEnable.length > 0) {
+    await supabase.from('employees').update({
+      auto_disabled: false,
+      auto_disabled_at: null,
+      auto_disabled_reason: null,
+    }).in('id', idsToEnable);
+  }
 }
 
 export async function getChildren(): Promise<Child[]> {
@@ -114,6 +225,13 @@ export async function getStatuses(): Promise<RefItem[]> {
   return (data ?? []).map(mapRef);
 }
 
+export async function getVisitTimes(): Promise<RefItem[]> {
+  const { data, error } = await supabase.from('visit_times').select('*').order('created_at');
+  if (error) return DEFAULT_VISIT_TIMES;
+  const rows = (data ?? []).map(mapRef);
+  return rows.length > 0 ? rows : DEFAULT_VISIT_TIMES;
+}
+
 export async function getTariffs(): Promise<Tariff[]> {
   const { data, error } = await supabase.from('tariffs').select('*')
     .is('valid_to', null)
@@ -134,11 +252,97 @@ export async function getTariffHistory(key: { personalNumber: string; programCod
   return (data ?? []).map(mapTariff);
 }
 
-export async function loadBasics() {
-  const [employees, children, programs, funders, statuses, tariffs] = await Promise.all([
-    getEmployees(), getChildren(), getPrograms(), getFunders(), getStatuses(), getTariffs(),
+export async function getPlans(): Promise<MonthlyPlan[]> {
+  const [{ data: planRows, error: plansError }, { data: itemRows, error: itemsError }] = await Promise.all([
+    supabase.from('monthly_plans').select('*').order('year', { ascending: false }).order('month', { ascending: false }),
+    supabase.from('plan_items').select('*').order('created_at'),
   ]);
-  return { employees, children, programs, funders, statuses, tariffs };
+  if (plansError) throw plansError;
+  if (itemsError) throw itemsError;
+
+  const itemsByPlanId = new Map<string, PlanItem[]>();
+  for (const row of itemRows ?? []) {
+    const item = mapPlanItem(row);
+    const list = itemsByPlanId.get(item.planId) ?? [];
+    list.push(item);
+    itemsByPlanId.set(item.planId, list);
+  }
+
+  return (planRows ?? []).map(row => mapMonthlyPlan(row, itemsByPlanId.get(row.id as string) ?? []));
+}
+
+export async function getReports(): Promise<Report[]> {
+  const [{ data: reportRows, error: reportsError }, { data: itemRows, error: itemsError }] = await Promise.all([
+    supabase.from('reports').select('*').order('year', { ascending: false }).order('month', { ascending: false }),
+    supabase.from('report_items').select('*').order('created_at'),
+  ]);
+  if (reportsError) throw reportsError;
+  if (itemsError) throw itemsError;
+
+  const itemsByReportId = new Map<string, ReportItem[]>();
+  for (const row of itemRows ?? []) {
+    const item = mapReportItem(row);
+    const list = itemsByReportId.get(item.reportId) ?? [];
+    list.push(item);
+    itemsByReportId.set(item.reportId, list);
+  }
+
+  return (reportRows ?? []).map(row => mapReport(row, itemsByReportId.get(row.id as string) ?? []));
+}
+
+export async function loadWorkflowData() {
+  const [plans, reports] = await Promise.all([getPlans(), getReports()]);
+  return { plans, reports };
+}
+
+export async function saveReport(r: Report): Promise<Report> {
+  const { data: reportRow, error: reportError } = await supabase.from('reports').upsert({
+    year: r.year,
+    month: r.month,
+    employee_pn: r.employeePn,
+    state: r.state,
+  }, { onConflict: 'year,month,employee_pn' }).select().maybeSingle();
+  if (reportError) throw reportError;
+  if (!reportRow) throw new Error('რეპორტი ვერ შეინახა');
+
+  const reportId = reportRow.id as string;
+  const items = r.items
+    .filter(item => item.childPn && item.programCode && item.funderCode && item.statusCode)
+    .map(item => ({
+      report_id: reportId,
+      child_pn: item.childPn,
+      tariff_id: item.tariffId || null,
+      program_code: item.programCode,
+      funder_code: item.funderCode,
+      status_code: item.statusCode,
+      visit_time: item.visitTime || null,
+      visits: item.visits,
+      price: item.price,
+      override_price: item.overridePrice,
+      correction_mode: item.correctionMode,
+    }));
+
+  const { error: deleteError } = await supabase.from('report_items').delete().eq('report_id', reportId);
+  if (deleteError) throw deleteError;
+
+  if (items.length > 0) {
+    const { error: insertError } = await supabase.from('report_items').insert(items);
+    if (insertError) {
+      const fallbackItems = items.map(({ tariff_id: _tariffId, visit_time: _visitTime, ...item }) => item);
+      const { error: fallbackError } = await supabase.from('report_items').insert(fallbackItems);
+      if (fallbackError) throw insertError;
+    }
+  }
+
+  const savedItems = items.map((item, index) => mapReportItem({ ...item, id: `${reportId}-${index + 1}` }));
+  return mapReport(reportRow, savedItems);
+}
+
+export async function loadBasics() {
+  const [employees, children, programs, funders, statuses, visitTimes, tariffs] = await Promise.all([
+    getEmployees(), getChildren(), getPrograms(), getFunders(), getStatuses(), getVisitTimes(), getTariffs(),
+  ]);
+  return { employees, children, programs, funders, statuses, visitTimes, tariffs };
 }
 
 // ---------- audit ----------
@@ -232,7 +436,7 @@ export async function isEmailUnique(email: string, excludeId?: string): Promise<
   return !(data ?? []).some(r => r.id !== excludeId);
 }
 
-export async function createEmployee(e: Employee, actorPn: string) {
+export async function createEmployee(e: Employee, actorPn: string): Promise<Employee> {
   const manager_id = await managerIdForPn(e.managerPn);
   const fullName = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.fullName;
   const { data, error } = await supabase.from('employees').insert({
@@ -244,18 +448,31 @@ export async function createEmployee(e: Employee, actorPn: string) {
     phone: e.phone || null,
     language: e.language ?? 'ka',
     status: e.status ?? 'active',
+    manual_disabled: false,
+    auto_disabled: false,
     role: e.role,
     active: (e.status ?? 'active') === 'active',
     must_change_password: true,
     manager_id,
+    hire_date: e.hireDate ?? null,
+    leave_date: e.leaveDate ?? null,
+    account_status: e.accountStatus ?? 'active',
+    pension_enrolled: !!e.pensionEnrolled,
+    iban: e.iban || null,
+    has_fixed_salary: !!e.hasFixedSalary,
+    has_per_visit: e.hasPerVisit !== false,
+    has_bonus: !!e.hasBonus,
   }).select().maybeSingle();
   if (error) throw error;
+  if (!data) throw new Error('თანამშრომელი ვერ შეიქმნა');
   await createAuditLog({ actorPn, action: 'create', entity: 'employees', entityId: (data?.id as string) ?? e.personalNumber, newValue: e });
+  return mapEmployee(data, new Map([[data.id as string, data.personal_number as string]]));
 }
 
 export async function updateEmployee(e: Employee, actorPn: string) {
   const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', e.id).maybeSingle();
   if (eOld) throw eOld;
+  if (!old) throw new Error('თანამშრომელი ვერ მოიძებნა');
   const manager_id = await managerIdForPn(e.managerPn);
   const fullName = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.fullName;
   const status = e.status ?? 'active';
@@ -274,27 +491,55 @@ export async function updateEmployee(e: Employee, actorPn: string) {
     manager_id,
   }).eq('id', e.id);
   if (error) throw error;
+  const oldPn = old.personal_number as string;
+  if (oldPn && oldPn !== e.personalNumber) {
+    const pnUpdates = await Promise.all([
+      supabase.from('tariffs').update({ personal_number: e.personalNumber }).eq('personal_number', oldPn),
+      supabase.from('monthly_plans').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
+      supabase.from('reports').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
+      supabase.from('payroll_entries').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
+      supabase.from('deviations').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
+    ]);
+    const pnUpdateError = pnUpdates.find(result => result.error)?.error;
+    if (pnUpdateError) throw pnUpdateError;
+  }
   await createAuditLog({ actorPn, action: 'update', entity: 'employees', entityId: e.id, oldValue: old, newValue: e });
 }
 
-export async function toggleEmployeeBlock(id: string, block: boolean, actorPn: string) {
+export async function updateEmployeeAccess(id: string, manualDisabled: boolean, actorPn: string) {
   const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
   if (eOld) throw eOld;
-  const newStatus = block ? 'blocked' : 'active';
+  const now = new Date().toISOString();
   const { error } = await supabase.from('employees').update({
-    status: newStatus,
-    active: newStatus === 'active',
-    failed_login_attempts: block ? (old?.failed_login_attempts ?? 0) : 0,
+    manual_disabled: manualDisabled,
+    manual_disabled_at: manualDisabled ? now : null,
+    manual_disabled_by: manualDisabled ? actorPn : null,
   }).eq('id', id);
   if (error) throw error;
-  await createAuditLog({ actorPn, action: block ? 'block' : 'unblock', entity: 'employees', entityId: id, oldValue: old, newValue: { status: newStatus } });
+  await createAuditLog({
+    actorPn,
+    action: manualDisabled ? 'manual_disable_access' : 'manual_enable_access',
+    entity: 'employees',
+    entityId: id,
+    oldValue: old,
+    newValue: { manualDisabled },
+  });
 }
 
-export async function resendTempPassword(id: string, actorPn: string) {
-  // TODO: integrate with real email delivery / password reset flow.
+export type OneTimeCodeChannel = 'email' | 'sms' | 'both';
+
+export async function resendTempPassword(id: string, actorPn: string, channel: OneTimeCodeChannel = 'email') {
+  // TODO: integrate with real email/SMS delivery. For now this marks that a
+  // fresh one-time login secret must be issued by the auth delivery layer.
   const { error } = await supabase.from('employees').update({ must_change_password: true }).eq('id', id);
   if (error) throw error;
-  await createAuditLog({ actorPn, action: 'resend_temp_password', entity: 'employees', entityId: id });
+  await createAuditLog({
+    actorPn,
+    action: 'send_one_time_code',
+    entity: 'employees',
+    entityId: id,
+    newValue: { channel },
+  });
 }
 
 export async function softDeleteEmployee(id: string, reason: string, actorPn: string) {
@@ -341,7 +586,6 @@ export async function createChild(c: Child, actorPn: string) {
     personal_number: c.personalNumber,
     full_name: c.fullName,
     birth_date: c.birthDate || null,
-    active: c.active,
   }).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'create', entity: 'children', entityId: (data?.id as string) ?? c.personalNumber, newValue: c });
@@ -354,7 +598,6 @@ export async function updateChild(c: Child, actorPn: string) {
     personal_number: c.personalNumber,
     full_name: c.fullName,
     birth_date: c.birthDate || null,
-    active: c.active,
   }).eq('id', c.id);
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update', entity: 'children', entityId: c.id, oldValue: old, newValue: c });
@@ -384,9 +627,15 @@ export async function deleteChild(c: Child, actorPn: string) {
 
 // ---------- reference (programs / funders / statuses) ----------
 
-export type RefKind = 'programs' | 'funders' | 'statuses';
+export type RefKind = 'programs' | 'funders' | 'statuses' | 'visit_times';
 
-function refUsageChecks(kind: RefKind, code: string): [string, string][] {
+function refUsageChecks(kind: RefKind): [string, string][] {
+  if (kind === 'visit_times') {
+    return [
+      ['tariffs', 'visit_time'],
+      ['report_items', 'visit_time'],
+    ];
+  }
   const col = kind === 'programs' ? 'program_code' : kind === 'funders' ? 'funder_code' : 'status_code';
   return [
     ['tariffs', col],
@@ -401,17 +650,26 @@ export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: 
   const { data, error } = await supabase.from(kind).insert({
     code: r.code, name: r.name, state,
   }).select().maybeSingle();
+  if (error && kind === 'visit_times') {
+    throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
+  }
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'create', entity: kind, entityId: (data?.id as string) ?? r.code, newValue: { ...r, state } });
 }
 
 export async function updateRef(kind: RefKind, r: RefItem, role: Role, actorPn: string) {
   const { data: old, error: eOld } = await supabase.from(kind).select('*').eq('id', r.id).maybeSingle();
+  if (eOld && kind === 'visit_times') {
+    throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
+  }
   if (eOld) throw eOld;
   const state = role === 'manager' && r.state === 'active' ? 'pending' : r.state;
   const { error } = await supabase.from(kind).update({
     code: r.code, name: r.name, state,
   }).eq('id', r.id);
+  if (error && kind === 'visit_times') {
+    throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
+  }
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update', entity: kind, entityId: r.id, oldValue: old, newValue: { ...r, state } });
 }
@@ -423,7 +681,7 @@ export async function approveRef(kind: RefKind, r: RefItem, actorPn: string) {
 }
 
 export async function canDeleteRef(kind: RefKind, code: string): Promise<{ ok: boolean; reason?: string }> {
-  for (const [table, col] of refUsageChecks(kind, code)) {
+  for (const [table, col] of refUsageChecks(kind)) {
     const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, code);
     if (error) throw error;
     if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
@@ -462,6 +720,7 @@ export async function createTariff(t: Tariff, actorPn: string) {
     program_code: t.programCode,
     funder_code: t.funderCode,
     status_code: t.statusCode,
+    visit_time: t.visitTime || null,
     price: t.price,
     active: t.active,
     valid_from: validFrom,
@@ -477,17 +736,15 @@ export async function updateTariff(t: Tariff, actorPn: string) {
   if (!old) throw new Error('ტარიფი ვერ მოიძებნა');
 
   const newValidFrom = t.validFrom || today();
-
-  const keyChanged =
-    old.personal_number !== t.personalNumber ||
-    old.program_code !== t.programCode ||
-    old.funder_code !== t.funderCode ||
-    old.status_code !== t.statusCode;
   const priceChanged = Number(old.price) !== Number(t.price);
 
-  if (!keyChanged && !priceChanged) {
-    // only cosmetic fields; update in place, preserving history
+  if (!priceChanged) {
     const { error } = await supabase.from('tariffs').update({
+      personal_number: t.personalNumber,
+      program_code: t.programCode,
+      funder_code: t.funderCode,
+      status_code: t.statusCode,
+      visit_time: t.visitTime || null,
       active: t.active,
       updated_at: new Date().toISOString(),
     }).eq('id', t.id);
@@ -503,24 +760,12 @@ export async function updateTariff(t: Tariff, actorPn: string) {
   }).eq('id', t.id);
   if (cErr) throw cErr;
 
-  // if the key changed, also close any other open row for the new key
-  if (keyChanged) {
-    const { data: otherOpen } = await supabase.from('tariffs').select('id')
-      .eq('personal_number', t.personalNumber)
-      .eq('program_code', t.programCode)
-      .eq('funder_code', t.funderCode)
-      .eq('status_code', t.statusCode)
-      .is('valid_to', null);
-    for (const row of otherOpen ?? []) {
-      await supabase.from('tariffs').update({ valid_to: newValidFrom }).eq('id', row.id);
-    }
-  }
-
   const { data: inserted, error: iErr } = await supabase.from('tariffs').insert({
     personal_number: t.personalNumber,
     program_code: t.programCode,
     funder_code: t.funderCode,
     status_code: t.statusCode,
+    visit_time: t.visitTime || null,
     price: t.price,
     active: t.active,
     valid_from: newValidFrom,
@@ -560,6 +805,8 @@ export async function updateEmployeeHr(id: string, patch: {
   hireDate?: string | null;
   leaveDate?: string | null;
   accountStatus?: 'active' | 'notice_period' | 'inactive';
+  autoDisabled?: boolean;
+  autoDisabledReason?: string | null;
   pensionEnrolled?: boolean;
   iban?: string | null;
   pendingRole?: Role | null;
@@ -572,6 +819,11 @@ export async function updateEmployeeHr(id: string, patch: {
   if ('hireDate' in patch) row.hire_date = patch.hireDate ?? null;
   if ('leaveDate' in patch) row.leave_date = patch.leaveDate ?? null;
   if ('accountStatus' in patch) row.account_status = patch.accountStatus;
+  if ('autoDisabled' in patch) {
+    row.auto_disabled = !!patch.autoDisabled;
+    row.auto_disabled_at = patch.autoDisabled ? new Date().toISOString() : null;
+    row.auto_disabled_reason = patch.autoDisabled ? (patch.autoDisabledReason ?? 'ავტომატური გამორთვა') : null;
+  }
   if ('pensionEnrolled' in patch) row.pension_enrolled = !!patch.pensionEnrolled;
   if ('iban' in patch) row.iban = patch.iban ?? null;
   if ('pendingRole' in patch) row.pending_role = patch.pendingRole ?? null;
@@ -630,4 +882,159 @@ export async function addFixedSalaryVersion(args: {
   if (error) throw error;
   await supabase.from('employees').update({ has_fixed_salary: true }).eq('id', args.employeeId);
   await createAuditLog({ actorPn, action: 'add_fixed_salary', entity: 'employees', entityId: args.employeeId, newValue: args });
+}
+
+function mapEp(r: Record<string, unknown>): EmploymentPeriod {
+  return {
+    id: r.id as string,
+    employeeId: r.employee_id as string,
+    hireDate: r.hire_date as string,
+    leaveDate: (r.leave_date as string | null) ?? null,
+    leaveReason: (r.leave_reason as string) ?? '',
+    comment: (r.comment as string) ?? '',
+    createdBy: (r.created_by as string | null) ?? null,
+    createdAt: r.created_at as string,
+  };
+}
+
+function previousDayIso(date: string): string {
+  // Timezone-safe: parse the date as UTC midnight, do UTC math, return UTC date.
+  // Avoids the Asia/Tbilisi UTC+4 drift that local-time arithmetic introduces.
+  const [y, m, d] = date.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+async function actorIdForPn(actorPn: string): Promise<string | null> {
+  if (!actorPn) return null;
+  const { data, error } = await supabase.from('employees').select('id').eq('personal_number', actorPn).maybeSingle();
+  if (error) throw error;
+  return (data?.id as string | undefined) ?? null;
+}
+
+async function updateEmployeePeriodCache(employeeId: string, hireDate: string, leaveDate?: string | null) {
+  const { error } = await supabase.from('employees').update({
+    hire_date: hireDate,
+    leave_date: leaveDate ?? null,
+    account_status: leaveDate ? 'notice_period' : 'active',
+  }).eq('id', employeeId);
+  if (error) throw error;
+}
+
+export async function getEmploymentPeriods(employeeId: string): Promise<EmploymentPeriod[]> {
+  const { data, error } = await supabase.from('employee_employment_periods')
+    .select('*')
+    .eq('employee_id', employeeId)
+    .order('hire_date', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map(mapEp);
+}
+
+export async function addEmploymentPeriod(args: {
+  employeeId: string;
+  hireDate: string;
+  leaveDate?: string | null;
+  leaveReason?: string;
+  comment: string;
+}, actorPn: string): Promise<void> {
+  const hireDate = args.hireDate?.trim();
+  const comment = args.comment?.trim();
+  if (!hireDate) throw new Error('მოსვლის თარიღი სავალდებულოა');
+
+  const { data: openRows, error: openError } = await supabase
+    .from('employee_employment_periods')
+    .select('*')
+    .eq('employee_id', args.employeeId)
+    .is('leave_date', null)
+    .order('hire_date', { ascending: false })
+    .limit(1);
+  if (openError) throw openError;
+
+  const open = (openRows ?? [])[0] as Record<string, unknown> | undefined;
+  if (open) {
+    const openHireDate = open.hire_date as string;
+    if (hireDate <= openHireDate) {
+      throw new Error('ახალი პერიოდი ვერ იქნება ძველზე ადრე ან თანაბარი');
+    }
+    const { error: closeError } = await supabase.from('employee_employment_periods')
+      .update({ leave_date: previousDayIso(hireDate) })
+      .eq('id', open.id as string);
+    if (closeError) throw closeError;
+  }
+
+  const actorId = await actorIdForPn(actorPn);
+  const leaveDate = args.leaveDate || null;
+  const { error } = await supabase.from('employee_employment_periods').insert({
+    employee_id: args.employeeId,
+    hire_date: hireDate,
+    leave_date: leaveDate,
+    leave_reason: args.leaveReason?.trim() ?? '',
+    comment,
+    created_by: actorId,
+  });
+  if (error) throw error;
+
+  await updateEmployeePeriodCache(args.employeeId, hireDate, leaveDate);
+  await createAuditLog({ actorPn, action: 'add_employment_period', entity: 'employees', entityId: args.employeeId, newValue: args });
+}
+
+export async function updateEmploymentPeriod(id: string, patch: {
+  hireDate?: string;
+  leaveDate?: string | null;
+  leaveReason?: string;
+  comment?: string;
+}, actorPn: string): Promise<void> {
+  const { data: old, error: oldError } = await supabase
+    .from('employee_employment_periods')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+  if (oldError) throw oldError;
+  if (!old) throw new Error('დასაქმების პერიოდი ვერ მოიძებნა');
+
+  const row: Record<string, unknown> = {};
+  if ('hireDate' in patch) {
+    const hireDate = patch.hireDate?.trim();
+    if (!hireDate) throw new Error('მოსვლის თარიღი სავალდებულოა');
+    row.hire_date = hireDate;
+  }
+  if ('leaveDate' in patch) row.leave_date = patch.leaveDate || null;
+  if ('leaveReason' in patch) row.leave_reason = patch.leaveReason?.trim() ?? '';
+  // Only overwrite comment when the caller explicitly passes a defined string.
+  // `patch.comment === undefined` keeps the stored value — prevents accidental
+  // wipes when the UI only sends a partial patch (e.g. only `{ leaveDate }`).
+  if ('comment' in patch && patch.comment !== undefined) {
+    row.comment = patch.comment.trim();
+  }
+
+  const { error } = await supabase.from('employee_employment_periods').update(row).eq('id', id);
+  if (error) throw error;
+
+  const employeeId = old.employee_id as string;
+  const { data: latestRows, error: latestError } = await supabase
+    .from('employee_employment_periods')
+    .select('*')
+    .eq('employee_id', employeeId)
+    .order('hire_date', { ascending: false })
+    .limit(1);
+  if (latestError) throw latestError;
+
+  const latest = (latestRows ?? [])[0] as Record<string, unknown> | undefined;
+  if (latest?.id === id) {
+    await updateEmployeePeriodCache(
+      employeeId,
+      latest.hire_date as string,
+      (latest.leave_date as string | null) ?? null,
+    );
+  }
+
+  await createAuditLog({
+    actorPn,
+    action: 'update_employment_period',
+    entity: 'employees',
+    entityId: employeeId,
+    oldValue: old,
+    newValue: patch,
+  });
 }
