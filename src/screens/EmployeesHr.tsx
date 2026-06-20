@@ -1,11 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
-import { Plus, Upload, ArrowLeft, Check, Clock, Pencil } from 'lucide-react';
+import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Trash2, FileDown, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
 import * as api from '../lib/api';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { Modal, Field } from './BasicScreens';
+import {
+  downloadEmployeesTemplate,
+  parseEmployeesExcel,
+  type ParsedEmployeeRow,
+  type ParseError,
+} from '../lib/excel';
+import { DatePicker, formatDateKa } from '../ui/DatePicker';
 
 type Toast = { kind: 'ok' | 'err'; text: string } | null;
 
@@ -54,6 +61,8 @@ type EmployeeForm = {
   hasPerVisit: boolean;
   hasBonus: boolean;
 };
+
+type PersonLookupState = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
 
 const STATUS_LABEL: Record<AcctStatus, string> = {
   active: 'აქტიური',
@@ -193,6 +202,10 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
   const { employees, loadBasics, upsertEmployee, addAudit, openEmploymentPeriod } = useStore();
   const actor = useActor();
   const [createOpen, setCreateOpen] = useState(false);
+  const [excelOpen, setExcelOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
   const [filters, setFilters] = useState<EmployeeHrFilters>({
     personalNumber: '',
@@ -221,7 +234,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
     let saved = employee;
     if (isSupabaseConfigured) {
       saved = await api.createEmployee(employee, actor.pn);
-      await loadBasics();
+      upsertEmployee(saved);
     } else {
       upsertEmployee(employee);
       addAudit({ actorPn: actor.pn, action: 'create', entity: 'employees', entityId: employee.id, details: { employee } });
@@ -229,6 +242,135 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
     if (saved.hireDate) openEmploymentPeriod(saved.id, saved.hireDate);
     notify('ok', 'თანამშრომელი დამატებულია');
     setCreateOpen(false);
+  };
+
+  const openDelete = async (employee: Employee) => {
+    try {
+      const hasReferences = await api.checkEmployeeHasReferences(employee.personalNumber);
+      if (hasReferences) {
+        notify('err', 'წაშლა შეუძლებელია — არსებობს დაკავშირებული ჩანაწერები');
+        return;
+      }
+      setDeleteReason('');
+      setDeleteTarget(employee);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    if (!deleteReason.trim()) {
+      notify('err', 'მიზეზი სავალდებულოა');
+      return;
+    }
+    setDeleteBusy(true);
+    try {
+      await api.softDeleteEmployee(deleteTarget.id, deleteReason, actor.pn);
+      await loadBasics();
+      notify('ok', 'წაშლილია');
+      setDeleteTarget(null);
+      setDeleteReason('');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const employeeFromExcelRow = (row: ParsedEmployeeRow, current?: Employee): Employee => {
+    const currentName = current ? effectiveName(current) : { first: '', last: '' };
+    const firstName = row.firstName ?? current?.firstName ?? currentName.first;
+    const lastName = row.lastName ?? current?.lastName ?? currentName.last;
+    const fullName = `${firstName ?? ''} ${lastName ?? ''}`.trim();
+    return {
+      id: current?.id ?? makeLocalId(),
+      personalNumber: row.personalNumber,
+      fullName,
+      firstName,
+      lastName,
+      email: row.email ?? current?.email,
+      phone: row.phone ?? current?.phone,
+      language: current?.language ?? 'ka',
+      status: current?.status ?? 'active',
+      role: row.role ?? current?.role ?? 'specialist',
+      active: current?.active ?? true,
+      mustChangePassword: current?.mustChangePassword ?? true,
+      hireDate: row.hireDate ?? current?.hireDate ?? null,
+      leaveDate: row.leaveDate ?? current?.leaveDate ?? null,
+      accountStatus: row.accountStatus ?? current?.accountStatus ?? 'active',
+      pensionEnrolled: row.pensionEnrolled ?? current?.pensionEnrolled ?? false,
+      iban: row.iban ?? current?.iban ?? null,
+      hasFixedSalary: row.hasFixedSalary ?? current?.hasFixedSalary ?? false,
+      hasPerVisit: row.hasPerVisit ?? current?.hasPerVisit ?? true,
+      hasBonus: row.hasBonus ?? current?.hasBonus ?? false,
+    };
+  };
+
+  const importEmployees = async (rowsToImport: ParsedEmployeeRow[]) => {
+    let added = 0;
+    let updated = 0;
+    const byPn = new Map(employees.map(e => [e.personalNumber, e]));
+
+    const ensureImportedEmploymentPeriod = async (employee: Employee, row: ParsedEmployeeRow) => {
+      if (!row.hireDate) return;
+      if (isSupabaseConfigured) {
+        const existingPeriods = await api.getEmploymentPeriods(employee.id);
+        if (existingPeriods.length === 0) {
+          await api.addEmploymentPeriod({
+            employeeId: employee.id,
+            hireDate: row.hireDate,
+            leaveDate: row.leaveDate ?? null,
+            comment: 'Excel import',
+          }, actor.pn);
+        }
+      } else {
+        openEmploymentPeriod(employee.id, row.hireDate);
+      }
+    };
+
+    for (const row of rowsToImport) {
+      const current = byPn.get(row.personalNumber);
+      const next = employeeFromExcelRow(row, current);
+      if (isSupabaseConfigured) {
+        if (current) {
+          const hrPatch: Parameters<typeof api.updateEmployeeHr>[1] = {};
+          if (row.hireDate !== undefined) hrPatch.hireDate = row.hireDate;
+          if (row.leaveDate !== undefined) hrPatch.leaveDate = row.leaveDate;
+          if (row.accountStatus !== undefined) hrPatch.accountStatus = row.accountStatus;
+          if (row.pensionEnrolled !== undefined) hrPatch.pensionEnrolled = row.pensionEnrolled;
+          if (row.iban !== undefined) hrPatch.iban = row.iban;
+          if (row.hasFixedSalary !== undefined) hrPatch.hasFixedSalary = row.hasFixedSalary;
+          if (row.hasPerVisit !== undefined) hrPatch.hasPerVisit = row.hasPerVisit;
+          if (row.hasBonus !== undefined) hrPatch.hasBonus = row.hasBonus;
+          await api.updateEmployee(next, actor.pn);
+          if (Object.keys(hrPatch).length > 0) await api.updateEmployeeHr(current.id, hrPatch, actor.pn);
+          await ensureImportedEmploymentPeriod(next, row);
+          updated++;
+        } else {
+          const saved = await api.createEmployee(next, actor.pn);
+          await ensureImportedEmploymentPeriod(saved, row);
+          byPn.set(saved.personalNumber, saved);
+          added++;
+        }
+      } else {
+        upsertEmployee(next);
+        addAudit({
+          actorPn: actor.pn,
+          action: current ? 'update_excel' : 'create_excel',
+          entity: 'employees',
+          entityId: next.id,
+          details: { employee: next },
+        });
+        byPn.set(next.personalNumber, next);
+        await ensureImportedEmploymentPeriod(next, row);
+        current ? updated++ : added++;
+      }
+    }
+
+    if (isSupabaseConfigured) await loadBasics();
+    notify('ok', `Excel ატვირთვა: დამატებული ${added} · განახლებული ${updated}`);
+    setExcelOpen(false);
   };
 
   const rows = useMemo(() => {
@@ -255,7 +397,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
       <PageHeader title="თანამშრომლები" subtitle="ბიზნეს-ჩანაწერების მართვა (HR)" actions={
         canEdit(actor.role) ? (
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => alert('Excel-ით ატვირთვა მოგვიანებით დაემატება')}>
+            <Button variant="secondary" onClick={() => setExcelOpen(true)}>
               <Upload size={16} /> Excel-ით ატვირთვა
             </Button>
             <Button onClick={() => setCreateOpen(true)}>
@@ -357,18 +499,29 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
                       <div className="inline-flex items-center gap-2">
                         <Badge tone={STATUS_TONE[acct]}>{STATUS_LABEL[acct]}</Badge>
                         {acct === 'notice_period' && e.leaveDate && (
-                          <span className="text-xs text-slate-500 font-mono">{e.leaveDate}</span>
+                          <span className="text-xs text-slate-500">{formatDateKa(e.leaveDate)}</span>
                         )}
                       </div>
                     </Td>
-                    <Td className="font-mono text-xs">{e.hireDate ?? '—'}</Td>
-                    <Td className="font-mono text-xs">{e.leaveDate ?? '—'}</Td>
+                    <Td className="text-xs">{formatDateKa(e.hireDate)}</Td>
+                    <Td className="text-xs">{formatDateKa(e.leaveDate)}</Td>
                     <Td>{e.pensionEnrolled ? <Check size={14} className="text-emerald-600" /> : <span className="text-slate-400">✗</span>}</Td>
                     <Td>{e.iban ? <Check size={14} className="text-emerald-600" /> : <span className="text-slate-400">—</span>}</Td>
                     <Td>
-                      <button className="p-1.5 rounded hover:bg-slate-100" onClick={ev => { ev.stopPropagation(); onOpen(e.id); }}>
-                        <Pencil size={14} />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button className="p-1.5 rounded hover:bg-slate-100" title="რედაქტირება" onClick={ev => { ev.stopPropagation(); onOpen(e.id); }}>
+                          <Pencil size={14} />
+                        </button>
+                        {api.canDelete(actor.role) && (
+                          <button
+                            className="p-1.5 rounded text-red-600 hover:bg-red-50"
+                            title="წაშლა"
+                            onClick={ev => { ev.stopPropagation(); void openDelete(e); }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     </Td>
                   </tr>
                 );
@@ -386,6 +539,38 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
           onSave={createEmployee}
         />
       )}
+      {excelOpen && (
+        <EmployeesExcelModal
+          existing={employees}
+          onApply={importEmployees}
+          onClose={() => setExcelOpen(false)}
+        />
+      )}
+      {deleteTarget && (
+        <Modal title="თანამშრომლის წაშლა" onClose={() => deleteBusy ? undefined : setDeleteTarget(null)}>
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              {deleteTarget.fullName} — {deleteTarget.personalNumber}
+            </p>
+            <Field label="მიზეზი">
+              <textarea
+                rows={4}
+                value={deleteReason}
+                onChange={e => setDeleteReason(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                placeholder="სავალდებულო კომენტარი"
+                disabled={deleteBusy}
+              />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>გაუქმება</Button>
+              <Button variant="danger" onClick={confirmDelete} disabled={deleteBusy || !deleteReason.trim()}>
+                <Trash2 size={14} /> დადასტურება
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       <ToastBar toast={toast} />
     </div>
   );
@@ -393,9 +578,196 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
 
 type Tab = 'basic' | 'comp' | 'tariffs' | 'visits' | 'payroll';
 
+function EmployeesExcelModal({
+  existing,
+  onApply,
+  onClose,
+}: {
+  existing: Employee[];
+  onApply: (rows: ParsedEmployeeRow[]) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [fileName, setFileName] = useState('');
+  const [parsing, setParsing] = useState(false);
+  const [parsed, setParsed] = useState<ParsedEmployeeRow[]>([]);
+  const [errors, setErrors] = useState<ParseError[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const existingByPn = new Map(existing.map(e => [e.personalNumber, e]));
+  const validationErrors = useMemo<ParseError[]>(() => {
+    const result: ParseError[] = [];
+    const existingEmailOwners = new Map<string, string>();
+    existing.forEach(e => {
+      if (e.email) existingEmailOwners.set(e.email.toLowerCase(), e.personalNumber);
+    });
+    const parsedEmailOwners = new Map<string, string>();
+
+    parsed.forEach(row => {
+      const current = existingByPn.get(row.personalNumber);
+      if (!current && !row.firstName?.trim()) result.push({ row: row.rowNumber, message: 'ახალი თანამშრომლისთვის first_name სავალდებულოა' });
+      if (!current && !row.lastName?.trim()) result.push({ row: row.rowNumber, message: 'ახალი თანამშრომლისთვის last_name სავალდებულოა' });
+
+      if (row.email) {
+        const email = row.email.toLowerCase();
+        const existingOwner = existingEmailOwners.get(email);
+        if (existingOwner && existingOwner !== row.personalNumber) {
+          result.push({ row: row.rowNumber, message: `email უკვე გამოიყენება: ${row.email}` });
+        }
+        const parsedOwner = parsedEmailOwners.get(email);
+        if (parsedOwner && parsedOwner !== row.personalNumber) {
+          result.push({ row: row.rowNumber, message: `email დუბლირებულია Excel-ში: ${row.email}` });
+        }
+        parsedEmailOwners.set(email, row.personalNumber);
+      }
+    });
+
+    return result;
+  }, [existing, existingByPn, parsed]);
+
+  const allErrors = [...errors, ...validationErrors];
+  const wouldAdd = parsed.filter(p => !existingByPn.has(p.personalNumber)).length;
+  const wouldUpdate = parsed.length - wouldAdd;
+
+  const onFile = async (file: File) => {
+    setFileName(file.name);
+    setParsing(true);
+    setErrors([]);
+    setParsed([]);
+    try {
+      const result = await parseEmployeesExcel(file);
+      setParsed(result.rows);
+      setErrors(result.errors);
+    } catch (err) {
+      setErrors([{ row: 0, message: err instanceof Error ? err.message : 'ფაილის წაკითხვის შეცდომა' }]);
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const apply = async () => {
+    setBusy(true);
+    try {
+      await onApply(parsed);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Excel ატვირთვა — თანამშრომლები (UPSERT)" onClose={busy ? () => undefined : onClose}>
+      <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+        <div className="bg-slate-50 border border-slate-200 rounded-md p-3 text-xs text-slate-700 leading-relaxed">
+          <div className="font-medium mb-1">UPSERT წესი:</div>
+          <ul className="list-disc list-inside space-y-0.5">
+            <li>შედარება <span className="font-mono">personal_number</span>-ით</li>
+            <li>ახალი → ემატება, არსებული → ახლდება</li>
+            <li><strong>ცარიელი უჯრები იგნორდება</strong> — ძველი მონაცემი რჩება</li>
+            <li>ძველი ჩანაწერები არ იშლება Excel-ში არყოფნისთვის</li>
+            <li>ახალ თანამშრომელზე <span className="font-mono">first_name</span> და <span className="font-mono">last_name</span> სავალდებულოა</li>
+          </ul>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={downloadEmployeesTemplate}>
+            <FileDown size={14} /> შაბლონის ჩამოტვირთვა
+          </Button>
+          <label className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 cursor-pointer">
+            <Upload size={14} /> ფაილის არჩევა
+            <input type="file" accept=".xlsx,.xls,.csv" className="hidden"
+              onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
+          </label>
+          {fileName && <span className="text-xs text-slate-600 self-center">{fileName}</span>}
+        </div>
+
+        {parsing && <div className="text-sm text-slate-500">იტვირთება...</div>}
+
+        {!parsing && (parsed.length > 0 || allErrors.length > 0) && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-md py-2">
+                <div className="text-lg font-semibold text-emerald-700">+ {wouldAdd}</div>
+                <div className="text-xs text-emerald-700">დაემატება</div>
+              </div>
+              <div className="bg-blue-50 border border-blue-200 rounded-md py-2">
+                <div className="text-lg font-semibold text-blue-700">↻ {wouldUpdate}</div>
+                <div className="text-xs text-blue-700">განახლდება</div>
+              </div>
+              <div className="bg-red-50 border border-red-200 rounded-md py-2">
+                <div className="text-lg font-semibold text-red-700">! {allErrors.length}</div>
+                <div className="text-xs text-red-700">შეცდომა</div>
+              </div>
+            </div>
+
+            {allErrors.length > 0 && (
+              <div className="border border-red-200 rounded-md max-h-48 overflow-y-auto">
+                <div className="px-3 py-2 bg-red-50 text-xs font-medium text-red-800 border-b border-red-200 flex items-center gap-1">
+                  <AlertTriangle size={12} /> შეცდომები
+                </div>
+                <table className="w-full text-xs">
+                  <tbody>
+                    {allErrors.map((error, i) => (
+                      <tr key={i} className="border-b border-red-100 last:border-0">
+                        <td className="px-3 py-1 font-mono text-red-700 w-16">row {error.row}</td>
+                        <td className="px-3 py-1 text-red-700">{error.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {parsed.length > 0 && (
+              <div className="border border-slate-200 rounded-md max-h-56 overflow-y-auto">
+                <div className="px-3 py-2 bg-slate-50 text-xs font-medium text-slate-700 border-b border-slate-200">
+                  გადახედვა (პირველი {Math.min(parsed.length, 10)} ჩანაწერი)
+                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50">
+                      <th className="px-3 py-1 text-left font-medium">პ/ნ</th>
+                      <th className="px-3 py-1 text-left font-medium">სახელი გვარი</th>
+                      <th className="px-3 py-1 text-left font-medium">როლი</th>
+                      <th className="px-3 py-1 text-left font-medium">სტატუსი</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsed.slice(0, 10).map(row => {
+                      const exists = existingByPn.has(row.personalNumber);
+                      const current = existingByPn.get(row.personalNumber);
+                      const firstName = row.firstName ?? current?.firstName ?? effectiveName(current ?? {}).first;
+                      const lastName = row.lastName ?? current?.lastName ?? effectiveName(current ?? {}).last;
+                      return (
+                        <tr key={row.rowNumber} className="border-b border-slate-100 last:border-0">
+                          <td className="px-3 py-1 font-mono">{row.personalNumber}</td>
+                          <td className="px-3 py-1">{`${firstName ?? ''} ${lastName ?? ''}`.trim() || '—'}</td>
+                          <td className="px-3 py-1">{row.role ?? current?.role ?? 'specialist'}</td>
+                          <td className="px-3 py-1">
+                            {exists ? <Badge tone="blue">↻ განახლება</Badge> : <Badge tone="green">+ ახალი</Badge>}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex gap-2 pt-2 justify-end border-t border-slate-100">
+          <Button variant="secondary" onClick={onClose} disabled={busy}>გაუქმება</Button>
+          <Button onClick={apply} disabled={busy || parsing || parsed.length === 0 || allErrors.length > 0}>
+            {busy ? 'მუშავდება...' : `დადასტურება (${parsed.length})`}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   const {
-    employees, tariffs, reports, payroll, loadBasics,
+    employees, tariffs, reports, payroll,
     upsertEmployee, addAudit,
   } = useStore();
   const actor = useActor();
@@ -435,11 +807,12 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   const acct = (emp.accountStatus ?? (emp.active ? 'active' : 'inactive')) as AcctStatus;
   const empEff = effectiveName(emp);
   const canEditThis = canEdit(actor.role) || (actor.role === 'specialist' && actor.pn === emp.personalNumber);
+  const hasOpenPeriod = periods.some(p => p.leaveDate === null);
 
   const savePatch = async (patch: Parameters<typeof api.updateEmployeeHr>[1]) => {
     try {
-      await api.updateEmployeeHr(emp.id, patch, actor.pn);
-      await loadBasics();
+      const saved = await api.updateEmployeeHr(emp.id, patch, actor.pn);
+      upsertEmployee(saved ?? { ...emp, ...patch });
       notify('ok', 'შენახულია');
     } catch (e) {
       notify('err', e instanceof Error ? e.message : 'შეცდომა');
@@ -475,24 +848,22 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       mustChangePassword: emp.mustChangePassword,
     };
 
-    upsertEmployee(updated);
-    addAudit({ actorPn: actor.pn, action: 'update_profile', entity: 'employees', entityId: emp.id, details: { employee: updated } });
     if (!isSupabaseConfigured) {
+      upsertEmployee(updated);
+      addAudit({ actorPn: actor.pn, action: 'update_profile', entity: 'employees', entityId: emp.id, details: { employee: updated } });
       notify('ok', 'შენახულია');
       return;
     }
     try {
-      await Promise.all([
-        api.updateEmployee(updated, actor.pn),
-        api.updateEmployeeHr(emp.id, {
+      const savedProfile = await api.updateEmployee(updated, actor.pn);
+      const savedHr = await api.updateEmployeeHr(emp.id, {
           iban: next.iban,
           pensionEnrolled: next.pensionEnrolled,
           hasFixedSalary: next.hasFixedSalary,
           hasPerVisit: next.hasPerVisit,
           hasBonus: next.hasBonus,
-        }, actor.pn),
-      ]);
-      await loadBasics();
+        }, actor.pn);
+      upsertEmployee(savedHr ?? savedProfile ?? updated);
       notify('ok', 'შენახულია');
     } catch (e) {
       notify('err', e instanceof Error ? e.message : 'შეცდომა');
@@ -502,7 +873,8 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   const reloadEmploymentPeriods = async () => {
     const list = await api.getEmploymentPeriods(emp.id);
     setPeriods(list);
-    await loadBasics();
+    const saved = await api.getEmployeeById(emp.id);
+    if (saved) upsertEmployee(saved);
     setPeriodModal(null);
     notify('ok', 'შენახულია');
   };
@@ -546,7 +918,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
             {emp.pendingRole && emp.statusChangeEffective && (
               <Badge tone="amber">
                 <Clock size={10} className="inline mr-1" />
-                როლის ცვლილება მოლოდინში — {ROLE_LABEL[emp.pendingRole]} ეფექტური {emp.statusChangeEffective}
+                როლის ცვლილება მოლოდინში — {ROLE_LABEL[emp.pendingRole]} ეფექტური {formatDateKa(emp.statusChangeEffective)}
               </Badge>
             )}
           </div>
@@ -625,7 +997,11 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
           <div className="flex items-center justify-between p-5 border-b border-slate-200">
             <div className="text-sm font-medium text-slate-700">დასაქმების ისტორია</div>
             {canEdit(actor.role) && (
-              <Button onClick={() => setPeriodModal({ kind: 'new' })}>
+              <Button
+                onClick={() => setPeriodModal({ kind: 'new' })}
+                disabled={hasOpenPeriod}
+                title={hasOpenPeriod ? 'ახალი პერიოდის დამატებამდე მიმდინარე პერიოდს მიუთითეთ დასრულების თარიღი' : 'ახალი პერიოდი'}
+              >
                 <Plus size={14} /> ახალი პერიოდი
               </Button>
             )}
@@ -636,8 +1012,8 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
               <tbody>
                 {periods.map(p => (
                   <tr key={p.id}>
-                    <Td className="font-mono text-xs">{p.hireDate}</Td>
-                    <Td className="font-mono text-xs">{p.leaveDate ?? <Badge tone="green">მიმდინარე</Badge>}</Td>
+                    <Td className="text-xs">{formatDateKa(p.hireDate)}</Td>
+                    <Td className="text-xs">{p.leaveDate ? formatDateKa(p.leaveDate) : <Badge tone="green">მიმდინარე</Badge>}</Td>
                     <Td>{p.leaveReason || '—'}</Td>
                     <Td className="text-xs text-slate-500">{p.comment}</Td>
                     <Td>
@@ -698,8 +1074,8 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
                 <tbody>
                   {fsv.map(v => (
                     <tr key={v.id}>
-                      <Td className="font-mono text-xs">{v.validFrom}</Td>
-                      <Td className="font-mono text-xs">{v.validTo ?? '…'}</Td>
+                      <Td className="text-xs">{formatDateKa(v.validFrom)}</Td>
+                      <Td className="text-xs">{v.validTo ? formatDateKa(v.validTo) : '…'}</Td>
                       <Td className="font-medium">{v.amount.toFixed(2)}</Td>
                       <Td className="text-slate-600">{v.comment || '—'}</Td>
                       <Td className="font-mono text-xs">{v.createdBy ?? '—'}</Td>
@@ -724,8 +1100,8 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
                     <Td>{t.funderCode}</Td>
                     <Td>{t.statusCode}</Td>
                     <Td className="font-medium">{t.price.toFixed(2)}</Td>
-                    <Td className="font-mono text-xs">{t.validFrom ?? '—'}</Td>
-                    <Td className="font-mono text-xs">{t.validTo ?? '…'}</Td>
+                    <Td className="text-xs">{formatDateKa(t.validFrom)}</Td>
+                    <Td className="text-xs">{t.validTo ? formatDateKa(t.validTo) : '…'}</Td>
                   </tr>
                 ))}
               </tbody>
@@ -799,10 +1175,10 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       {salaryModal && (
         <FixedSalaryModal onClose={() => setSalaryModal(false)} onSave={async (data) => {
           try {
-            await api.addFixedSalaryVersion({ employeeId: emp.id, ...data }, actor.pn);
+            const saved = await api.addFixedSalaryVersion({ employeeId: emp.id, ...data }, actor.pn);
             const hist = await api.getFixedSalaryHistory(emp.id);
             setFsv(hist);
-            await loadBasics();
+            if (saved) upsertEmployee(saved);
             notify('ok', 'დამატებულია');
             setSalaryModal(false);
           } catch (e) {
@@ -832,11 +1208,70 @@ function EmployeeFormModal({
   const [form, setForm] = useState<EmployeeForm>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [personLookupState, setPersonLookupState] = useState<PersonLookupState>('idle');
+  const [personLookupMessage, setPersonLookupMessage] = useState('');
+  const lookupRequestId = useRef(0);
   const update = <K extends keyof EmployeeForm>(key: K, value: EmployeeForm[K]) => {
     setForm(prev => ({ ...prev, [key]: value }));
   };
+
+  const resetPersonLookup = () => {
+    lookupRequestId.current += 1;
+    setPersonLookupState('idle');
+    setPersonLookupMessage('');
+  };
+
+  const lookupPerson = useCallback(async (personalNumber: string) => {
+    const pn = personalNumber.trim();
+    if (!/^\d{11}$/.test(pn)) {
+      resetPersonLookup();
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setPersonLookupState('error');
+      setPersonLookupMessage('RS.GE რეესტრის ძებნა არ არის კონფიგურირებული. სახელი და გვარი შეიყვანეთ ხელით.');
+      return;
+    }
+
+    const requestId = ++lookupRequestId.current;
+    setPersonLookupState('loading');
+    setPersonLookupMessage('მიმდინარეობს RS.GE რეესტრში ძებნა...');
+    try {
+      const result = await api.lookupPersonByPersonalNumber(pn);
+      if (lookupRequestId.current !== requestId) return;
+      if (!result.found || (!result.firstName && !result.lastName)) {
+        setPersonLookupState('not-found');
+        setPersonLookupMessage('პირი ვერ მოიძებნა. შეამოწმეთ პირადი ნომერი ან შეიყვანეთ სახელი და გვარი ხელით.');
+        return;
+      }
+
+      setForm(current => {
+        if (current.personalNumber.trim() !== pn) return current;
+        return { ...current, firstName: result.firstName, lastName: result.lastName };
+      });
+      setPersonLookupState('found');
+      setPersonLookupMessage('მონაცემები მოიძებნა. საჭიროების შემთხვევაში შეგიძლიათ შეასწოროთ.');
+    } catch (lookupError) {
+      if (lookupRequestId.current !== requestId) return;
+      setPersonLookupState('error');
+      setPersonLookupMessage(
+        lookupError instanceof Error
+          ? `${lookupError.message}. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.`
+          : 'RS.GE რეესტრთან დაკავშირება ვერ მოხერხდა. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.',
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    const pn = form.personalNumber.trim();
+    if (!/^\d{11}$/.test(pn)) return;
+    const timer = window.setTimeout(() => { void lookupPerson(pn); }, 450);
+    return () => window.clearTimeout(timer);
+  }, [form.personalNumber, lookupPerson]);
+
   const validate = () => {
     if (!form.personalNumber.trim()) return 'პირადი ნომერი სავალდებულოა';
+    if (!/^\d{11}$/.test(form.personalNumber.trim())) return 'პირადი ნომერი უნდა იყოს 11 ციფრი';
     if (!form.firstName.trim()) return 'სახელი სავალდებულოა';
     if (!form.lastName.trim()) return 'გვარი სავალდებულოა';
     return '';
@@ -848,7 +1283,42 @@ function EmployeeFormModal({
         {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="პ/ნ *">
-            <Input value={form.personalNumber} onChange={e => update('personalNumber', e.target.value)} />
+            <div className="relative">
+              <Input
+                value={form.personalNumber}
+                maxLength={11}
+                inputMode="numeric"
+                className="w-full pr-11"
+                onChange={e => {
+                  resetPersonLookup();
+                  update('personalNumber', e.target.value.replace(/\D/g, '').slice(0, 11));
+                }}
+                placeholder="11 ციფრი"
+              />
+              <button
+                type="button"
+                title="RS.GE რეესტრში ხელახლა ძებნა"
+                aria-label="RS.GE რეესტრში ხელახლა ძებნა"
+                onClick={() => { void lookupPerson(form.personalNumber); }}
+                disabled={personLookupState === 'loading' || !/^\d{11}$/.test(form.personalNumber.trim())}
+                className="absolute inset-y-0 right-1 my-auto inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {personLookupState === 'loading'
+                  ? <Loader2 size={16} className="animate-spin" />
+                  : <RefreshCw size={16} />}
+              </button>
+            </div>
+            {personLookupMessage && (
+              <div className={`mt-1.5 text-xs ${
+                personLookupState === 'found'
+                  ? 'text-emerald-700'
+                  : personLookupState === 'loading'
+                    ? 'text-slate-500'
+                    : 'text-red-600'
+              }`}>
+                {personLookupMessage}
+              </div>
+            )}
           </Field>
           <Field label="როლი">
             <Select value={form.role} onChange={e => update('role', e.target.value as Role)}>
@@ -948,12 +1418,8 @@ function EmploymentPeriodModal({
       const existing = await api.getEmploymentPeriods(employeeId);
       const open = existing.find(p => p.leaveDate === null);
       if (open) {
-        const closesAt = (() => {
-          const d = new Date(`${hireDate}T00:00:00`);
-          d.setDate(d.getDate() - 1);
-          return d.toISOString().slice(0, 10);
-        })();
-        if (!confirm(`ეს დახურავს მიმდინარე პერიოდს ${open.hireDate}-დან ${closesAt}-მდე. გავაგრძელო?`)) return;
+        setError('ახალი პერიოდის დამატებამდე მიმდინარე პერიოდს მიუთითეთ დასრულების თარიღი');
+        return;
       }
     }
 
@@ -989,10 +1455,10 @@ function EmploymentPeriodModal({
       <div className="space-y-3">
         {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
         <Field label="მოსვლის თარიღი *">
-          <Input type="date" value={hireDate} onChange={e => setHireDate(e.target.value)} />
+          <DatePicker value={hireDate} onChange={setHireDate} />
         </Field>
         <Field label="წასვლის თარიღი">
-          <Input type="date" value={leaveDate} onChange={e => setLeaveDate(e.target.value)} />
+          <DatePicker value={leaveDate} onChange={setLeaveDate} placeholder="აირჩიეთ წასვლის თარიღი" />
         </Field>
         {leaveDate && (
           <Field label="წასვლის მიზეზი">
@@ -1069,7 +1535,7 @@ function FixedSalaryModal({ onClose, onSave }: { onClose: () => void; onSave: (d
     <Modal title="ახალი ფიქსირებული ხელფასი" onClose={onClose}>
       <div className="space-y-3">
         <Field label="თანხა"><Input type="number" value={amount} onChange={e => setAmount(+e.target.value)} /></Field>
-        <Field label="ძალაშია თარიღიდან"><Input type="date" value={validFrom} onChange={e => setValidFrom(e.target.value)} /></Field>
+        <Field label="ძალაშია თარიღიდან"><DatePicker value={validFrom} onChange={setValidFrom} /></Field>
         <Field label="კომენტარი *"><Input value={comment} onChange={e => setComment(e.target.value)} placeholder="სავალდებულო" /></Field>
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="secondary" onClick={onClose} disabled={busy}>გაუქმება</Button>

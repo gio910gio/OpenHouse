@@ -43,8 +43,10 @@ interface State {
   upsertEmployee: (e: Employee) => void;
   upsertChild: (c: Child) => void;
   setChildren: (list: Child[]) => void;
-  upsertRef: (kind: 'programs' | 'funders' | 'statuses', r: RefItem) => void;
+  upsertRef: (kind: 'programs' | 'funders' | 'statuses' | 'visitTimes', r: RefItem) => void;
+  setRefs: (kind: 'programs' | 'funders' | 'statuses' | 'visitTimes', list: RefItem[]) => void;
   upsertTariff: (t: Tariff) => void;
+  setTariffs: (list: Tariff[]) => void;
 
   upsertPlan: (p: MonthlyPlan) => void;
   upsertReport: (r: Report) => void;
@@ -193,9 +195,11 @@ export const useStore = create<State>((set, get) => ({
   upsertRef: (kind, r) => set(s => ({
     [kind]: s[kind].some(x => x.id === r.id) ? s[kind].map(x => x.id === r.id ? r : x) : [...s[kind], r],
   } as Partial<State>)),
+  setRefs: (kind, list) => set({ [kind]: list } as Partial<State>),
   upsertTariff: (t) => set(s => ({
     tariffs: s.tariffs.some(x => x.id === t.id) ? s.tariffs.map(x => x.id === t.id ? t : x) : [...s.tariffs, t],
   })),
+  setTariffs: (list) => set({ tariffs: list }),
 
   upsertPlan: (p) => set(s => ({
     plans: s.plans.some(x => x.id === p.id) ? s.plans.map(x => x.id === p.id ? p : x) : [...s.plans, p],

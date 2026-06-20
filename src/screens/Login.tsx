@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Button, Input } from '../ui/primitives';
 
-export function Login() {
+export function Login({ onBackToHome }: { onBackToHome?: () => void }) {
   const t = useT();
   const { lang, setLang } = useLang();
   const login = useStore(s => s.login);
@@ -12,6 +12,10 @@ export function Login() {
   const [pn, setPn] = useState('');
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
+
+  const handlePnChange = (value: string) => {
+    setPn(value.replace(/\D/g, '').slice(0, 11));
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +50,14 @@ export function Login() {
           <form onSubmit={submit} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">{t('personal_number')}</label>
-              <Input value={pn} onChange={e => setPn(e.target.value)} className="w-full" placeholder={t('pn_placeholder')} />
+              <Input
+                value={pn}
+                onChange={e => handlePnChange(e.target.value)}
+                className="w-full"
+                placeholder={t('pn_placeholder')}
+                maxLength={11}
+                inputMode="numeric"
+              />
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">{t('password')}</label>
@@ -58,6 +69,15 @@ export function Login() {
             </Button>
           </form>
         </div>
+        {onBackToHome && (
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className="mx-auto mt-8 block text-sm font-medium text-slate-300 transition-colors hover:text-white"
+          >
+            ← მთავარ გვერდზე დაბრუნება
+          </button>
+        )}
       </div>
     </div>
   );

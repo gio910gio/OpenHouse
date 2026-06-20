@@ -1,12 +1,35 @@
 import { ReactNode, useState } from 'react';
 import {
-  LayoutDashboard, Users, Baby, BookOpen, Calculator, CalendarDays, FileSpreadsheet,
-  GitCompare, AlertTriangle, Lock, FileBarChart, Wallet, ScrollText, Settings, Bell,
-  LogOut, Menu, ChevronDown, UserCog, Receipt, Banknote, History, FileStack,
-  Package, Coins, PiggyBank,
+  Baby,
+  Banknote,
+  Bell,
+  BookOpen,
+  Calculator,
+  CalendarDays,
+  ChevronDown,
+  Coins,
+  FileBarChart,
+  FileSpreadsheet,
+  FileStack,
+  GitCompare,
+  History,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Menu,
+  Package,
+  PiggyBank,
+  Receipt,
+  ScrollText,
+  Search,
+  Settings,
+  UserCog,
+  Users,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { useStore } from '../store';
-import { useLang, useT, Lang } from '../i18n';
+import { Lang, useLang, useT } from '../i18n';
 import type { Role } from '../types';
 
 export type NavKey =
@@ -18,164 +41,368 @@ export type NavKey =
   | 'settings';
 
 type Item = { key: NavKey; label: string; icon: typeof LayoutDashboard; roles: Role[] };
-type Group = { title: string; items: Item[] };
+type Group = { key: string; title: string; items: Item[] };
 
 const allRoles: Role[] = ['specialist', 'manager', 'director', 'administrator', 'admin'];
+const navGroupsStorageKey = 'open-house-nav-groups';
 
 const GROUPS: Group[] = [
-  { title: 'მთავარი', items: [
-    { key: 'dashboard', label: 'დაფა', icon: LayoutDashboard, roles: allRoles },
-  ]},
-  { title: 'ადამიანები', items: [
-    { key: 'employees', label: 'თანამშრომლები', icon: Users, roles: ['manager', 'director', 'admin'] },
-    { key: 'children', label: 'ბავშვები', icon: Baby, roles: ['manager', 'director', 'administrator', 'admin'] },
-    { key: 'users', label: 'მომხმარებლების მართვა', icon: UserCog, roles: ['manager', 'director', 'admin'] },
-  ]},
-  { title: 'ცნობარები', items: [
-    { key: 'reference', label: 'ცნობარები', icon: BookOpen, roles: ['manager', 'director', 'administrator', 'admin'] },
-    { key: 'tariffs', label: 'ტარიფები', icon: Calculator, roles: ['manager', 'director', 'admin'] },
-  ]},
-  { title: 'სამუშაო პროცესი', items: [
-    { key: 'plans', label: 'მენეჯერის გეგმა', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
-    { key: 'reports', label: 'სპეციალისტის რეპორტი', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
-    { key: 'comparison', label: 'შედარება / გადახრები', icon: GitCompare, roles: ['manager', 'director', 'administrator', 'admin'] },
-    { key: 'discrepancies', label: 'აცდენების დამტკიცება', icon: AlertTriangle, roles: ['manager', 'director', 'admin'] },
-    { key: 'corrections', label: 'ჩასწორებები', icon: AlertTriangle, roles: ['specialist', 'manager', 'director', 'admin'] },
-    { key: 'closing', label: 'თვის დახურვა', icon: Lock, roles: ['director', 'admin'] },
-  ]},
-  { title: 'პაკეტები', items: [
-    { key: 'packages', label: 'კერძო/საგარანტიო პაკეტები', icon: Package, roles: ['manager', 'director', 'administrator', 'admin'] },
-    { key: 'balances', label: 'ბავშვების ბალანსი', icon: Coins, roles: ['manager', 'director', 'administrator', 'admin'] },
-  ]},
-  { title: 'რეპორტები', items: [
-    { key: 'monthly_general', label: 'საერთო თვის რეპორტი', icon: FileBarChart, roles: ['manager', 'director', 'administrator', 'admin'] },
-    { key: 'payroll', label: 'ხელფასის ანგარიში', icon: Wallet, roles: ['director', 'admin'] },
-    { key: 'my_payroll', label: 'ჩემი ხელფასი', icon: PiggyBank, roles: ['specialist'] },
-    { key: 'pension', label: 'საპენსიო რეპორტი', icon: Wallet, roles: ['director', 'admin'] },
-    { key: 'income_tax', label: 'საშემოსავლო რეპორტი', icon: Receipt, roles: ['director', 'admin'] },
-    { key: 'net_payout', label: 'ხელზე ასაღები რეპორტი', icon: Banknote, roles: ['director', 'admin'] },
-  ]},
-  { title: 'ისტორია', items: [
-    { key: 'close_history', label: 'თვის დახურვის ისტორია', icon: History, roles: ['director', 'admin'] },
-    { key: 'audit', label: 'აუდიტის ლოგი', icon: ScrollText, roles: ['director', 'admin'] },
-    { key: 'files_history', label: 'ატვირთული ფაილების ისტორია', icon: FileStack, roles: ['manager', 'director', 'admin'] },
-  ]},
-  { title: 'პარამეტრები', items: [
-    { key: 'settings', label: 'პარამეტრები', icon: Settings, roles: allRoles },
-  ]},
+  {
+    key: 'main',
+    title: 'მთავარი',
+    items: [
+      { key: 'dashboard', label: 'მთავარი', icon: LayoutDashboard, roles: allRoles },
+    ],
+  },
+  {
+    key: 'people',
+    title: 'ადამიანები',
+    items: [
+      { key: 'employees', label: 'თანამშრომლები', icon: Users, roles: ['manager', 'director', 'admin'] },
+      { key: 'children', label: 'ბავშვები', icon: Baby, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'users', label: 'მომხმარებლები', icon: UserCog, roles: ['manager', 'director', 'admin'] },
+    ],
+  },
+  {
+    key: 'reference',
+    title: 'ცნობარები',
+    items: [
+      { key: 'reference', label: 'ცნობარები', icon: BookOpen, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'tariffs', label: 'ტარიფები', icon: Calculator, roles: ['manager', 'director', 'admin'] },
+    ],
+  },
+  {
+    key: 'workflow',
+    title: 'სამუშაო პროცესი',
+    items: [
+      { key: 'plans', label: 'გეგმები', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
+      { key: 'reports', label: 'ანგარიშები', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
+      { key: 'comparison', label: 'შედარება', icon: GitCompare, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'discrepancies', label: 'აცდენები', icon: FileBarChart, roles: ['manager', 'director', 'admin'] },
+      { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist', 'manager', 'director', 'admin'] },
+      { key: 'closing', label: 'თვის დახურვა', icon: Lock, roles: ['director', 'admin'] },
+    ],
+  },
+  {
+    key: 'finance',
+    title: 'ფინანსები',
+    items: [
+      { key: 'packages', label: 'პაკეტები', icon: Package, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'balances', label: 'ბალანსები', icon: Coins, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'monthly_general', label: 'თვის რეპორტი', icon: FileBarChart, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'payroll', label: 'ხელფასები', icon: Wallet, roles: ['director', 'admin'] },
+      { key: 'my_payroll', label: 'ჩემი ხელფასი', icon: PiggyBank, roles: ['specialist'] },
+      { key: 'pension', label: 'საპენსიო', icon: Wallet, roles: ['director', 'admin'] },
+      { key: 'income_tax', label: 'საშემოსავლო', icon: Receipt, roles: ['director', 'admin'] },
+      { key: 'net_payout', label: 'ჩასარიცხი თანხა', icon: Banknote, roles: ['director', 'admin'] },
+    ],
+  },
+  {
+    key: 'history',
+    title: 'ისტორია',
+    items: [
+      { key: 'close_history', label: 'დახურვის ისტორია', icon: History, roles: ['director', 'admin'] },
+      { key: 'audit', label: 'აუდიტი', icon: ScrollText, roles: ['director', 'admin'] },
+      { key: 'files_history', label: 'ფაილების ისტორია', icon: FileStack, roles: ['manager', 'director', 'admin'] },
+    ],
+  },
+  {
+    key: 'settings',
+    title: 'პარამეტრები',
+    items: [
+      { key: 'settings', label: 'პარამეტრები', icon: Settings, roles: allRoles },
+    ],
+  },
 ];
 
 export function visibleKeysForRole(role: Role): NavKey[] {
-  return GROUPS.flatMap(g => g.items.filter(i => i.roles.includes(role)).map(i => i.key));
+  return GROUPS.flatMap(group => group.items.filter(item => item.roles.includes(role)).map(item => item.key));
 }
 
-export function Layout({ current, onNavigate, children }: { current: NavKey; onNavigate: (k: NavKey) => void; children: ReactNode }) {
+const roleLabels: Record<Role, string> = {
+  specialist: 'სპეციალისტი',
+  manager: 'მენეჯერი',
+  director: 'დირექტორი',
+  administrator: 'ადმინისტრატორი',
+  admin: 'ადმინი',
+};
+
+const georgianWeekdays = ['კვირა', 'ორშაბათი', 'სამშაბათი', 'ოთხშაბათი', 'ხუთშაბათი', 'პარასკევი', 'შაბათი'];
+const georgianMonths = [
+  'იანვარი',
+  'თებერვალი',
+  'მარტი',
+  'აპრილი',
+  'მაისი',
+  'ივნისი',
+  'ივლისი',
+  'აგვისტო',
+  'სექტემბერი',
+  'ოქტომბერი',
+  'ნოემბერი',
+  'დეკემბერი',
+];
+
+function formatGeorgianDate(date: Date) {
+  return `${georgianWeekdays[date.getDay()]}, ${date.getFullYear()} წლის ${date.getDate()} ${georgianMonths[date.getMonth()]}`;
+}
+
+const defaultOpenGroups = GROUPS.reduce<Record<string, boolean>>((acc, group) => {
+  acc[group.key] = true;
+  return acc;
+}, {});
+
+function getInitialOpenGroups() {
+  if (typeof window === 'undefined') return defaultOpenGroups;
+  try {
+    return { ...defaultOpenGroups, ...JSON.parse(window.localStorage.getItem(navGroupsStorageKey) ?? '{}') };
+  } catch {
+    return defaultOpenGroups;
+  }
+}
+
+export function Layout({
+  current,
+  onNavigate,
+  children,
+}: {
+  current: NavKey;
+  onNavigate: (key: NavKey) => void;
+  children: ReactNode;
+}) {
   const t = useT();
   const { lang, setLang } = useLang();
   const { currentUserPn, employees, logout, notifications, markNotificationRead, setAs, previewRole } = useStore();
-  const user = employees.find(e => e.personalNumber === currentUserPn)!;
-
+  const user = employees.find(employee => employee.personalNumber === currentUserPn) ?? employees[0];
   const effectiveRole: Role = previewRole;
+  const visibleGroups = GROUPS
+    .map(group => ({ ...group, items: group.items.filter(item => item.roles.includes(effectiveRole)) }))
+    .filter(group => group.items.length > 0);
+  const unread = user
+    ? notifications.filter(notification => notification.recipientPn === user.personalNumber && !notification.read).length
+    : 0;
 
   const [open, setOpen] = useState(false);
   const [showNotif, setShowNotif] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
-  const unread = notifications.filter(n => n.recipientPn === user.personalNumber && !n.read).length;
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(getInitialOpenGroups);
 
-  const visibleGroups = GROUPS
-    .map(g => ({ ...g, items: g.items.filter(i => i.roles.includes(effectiveRole)) }))
-    .filter(g => g.items.length > 0);
+  const navigate = (key: NavKey) => {
+    onNavigate(key);
+    setOpen(false);
+  };
+
+  const toggleGroup = (key: string) => {
+    setOpenGroups(prev => {
+      const next = { ...prev, [key]: !prev[key] };
+      window.localStorage.setItem(navGroupsStorageKey, JSON.stringify(next));
+      return next;
+    });
+  };
 
   return (
-    <div className="h-screen overflow-hidden bg-slate-50 flex">
-      <aside className={`${open ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:static inset-y-0 left-0 z-30 w-64 h-screen bg-slate-900 text-slate-100 transition-transform flex flex-col sidebar-hide-scroll overflow-y-auto`}>
-        <div className="px-5 py-5 border-b border-slate-800">
-          <div className="font-semibold text-lg">Open House</div>
-          <div className="text-xs text-slate-400 mt-0.5">{t('app_title')}</div>
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-900 lg:flex">
+      {open && (
+        <button
+          type="button"
+          aria-label="მენიუს დახურვა"
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden"
+        />
+      )}
+
+      <aside className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-col overflow-hidden bg-[#104C4B] text-white shadow-2xl transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        open ? 'translate-x-0' : '-translate-x-full'
+      }`}>
+        <div className="flex h-20 items-center justify-between px-6">
+          <button type="button" onClick={() => navigate('dashboard')} className="flex min-w-0 items-center gap-3 text-left">
+            <img src="/logo.png" alt="Open House" className="h-11 w-11 rounded-lg object-contain" />
+            <span className="min-w-0">
+              <span className="block truncate text-xl font-extrabold leading-none tracking-tight">OPEN HOUSE</span>
+              <span className="mt-1 block truncate text-xs font-semibold text-slate-300">დღის სახლი</span>
+            </span>
+          </button>
+          <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-2 text-slate-300 hover:bg-white/10 lg:hidden">
+            <X size={20} />
+          </button>
         </div>
-        <nav className="flex-1 py-2">
-          {visibleGroups.map(g => (
-            <div key={g.title} className="mb-2">
-              <div className="px-5 pt-3 pb-1 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{g.title}</div>
-              {g.items.map(item => {
-                const Icon = item.icon;
-                const active = current === item.key;
-                return (
-                  <button key={item.key} onClick={() => { onNavigate(item.key); setOpen(false); }}
-                    className={`w-full flex items-center gap-3 px-5 py-2 text-sm transition-colors ${active ? 'bg-teal-700 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
-                    <Icon size={16} />
-                    <span className="truncate">{item.label}</span>
+
+        <nav className="sidebar-hide-scroll flex-1 space-y-5 overflow-y-auto px-5 pb-6 pt-4">
+          {visibleGroups.map(group => (
+            <div key={group.key}>
+              {group.key === 'main' ? (
+                <div className="space-y-1.5">
+                  {group.items.map(item => {
+                    const Icon = item.icon;
+                    const active = current === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => navigate(item.key)}
+                        className={`flex h-12 w-full items-center gap-3 rounded-xl px-4 text-[15px] font-semibold transition-all duration-200 ${
+                          active
+                            ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/25'
+                            : 'text-slate-300 hover:bg-white/10 hover:text-slate-50'
+                        }`}
+                      >
+                        <Icon size={20} strokeWidth={1.9} />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    className="mb-2 flex w-full items-center justify-between gap-2 rounded-lg px-4 py-1.5 text-left text-xs font-bold uppercase tracking-[0.08em] text-white transition-colors hover:bg-white/5"
+                  >
+                    <span className="truncate">{group.title}</span>
+                    <ChevronDown size={14} className={`shrink-0 transition-transform ${openGroups[group.key] ? 'rotate-180' : ''}`} />
                   </button>
-                );
-              })}
+                  {openGroups[group.key] && (
+                    <div className="space-y-1.5">
+                      {group.items.map(item => {
+                  const Icon = item.icon;
+                  const active = current === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => navigate(item.key)}
+                        className={`flex h-12 w-full items-center gap-3 rounded-xl px-4 text-[15px] font-semibold transition-all duration-200 ${
+                        active
+                          ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/25'
+                            : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                      }`}
+                    >
+                      <Icon size={20} strokeWidth={1.9} />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           ))}
         </nav>
-        <div className="px-5 py-3 border-t border-slate-800 text-xs text-slate-400">
-          <div className="truncate">{user.fullName}</div>
-          <div>{t(user.role)}</div>
+
+        <div className="px-6 py-6">
+          <button
+            type="button"
+            onClick={logout}
+            className="flex h-12 w-full items-center gap-3 rounded-xl px-4 text-sm font-semibold text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <LogOut size={20} />
+            გასვლა
+          </button>
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center px-4 lg:px-8 gap-3 sticky top-0 z-20">
-          <button className="lg:hidden" onClick={() => setOpen(!open)}><Menu size={22} /></button>
-          <div className="flex-1" />
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex h-20 items-center gap-4 border-b border-slate-200/80 bg-slate-50/95 px-4 backdrop-blur lg:px-8">
+          <button type="button" onClick={() => setOpen(true)} className="rounded-xl border border-slate-200 bg-white p-2 text-slate-700 shadow-sm lg:hidden">
+            <Menu size={22} />
+          </button>
 
-          <select value={currentUserPn ?? ''} onChange={(e) => setAs(e.target.value)}
-            className="text-xs px-2 py-1.5 border border-slate-200 rounded bg-slate-50 text-slate-700">
-            {employees.map(e => <option key={e.id} value={e.personalNumber}>{e.fullName} — {t(e.role)}</option>)}
-          </select>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-2xl font-bold tracking-[-0.02em] text-slate-950">
+              გამარჯობა, {user?.firstName || user?.fullName || 'ადმინისტრატორო'}
+            </h1>
+            <p className="mt-1 truncate text-sm font-medium text-slate-700">{formatGeorgianDate(new Date())}</p>
+          </div>
 
-          <select value={lang} onChange={(e) => setLang(e.target.value as Lang)}
-            className="text-xs px-2 py-1.5 border border-slate-200 rounded bg-white">
-            <option value="ka">ქართული</option>
-            <option value="en">English</option>
-          </select>
+          <label className="relative hidden w-[320px] max-w-[32vw] lg:block">
+            <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
+            <input
+              type="search"
+              placeholder="ძებნა..."
+              className="h-10 w-full rounded-full border border-slate-200 bg-white pl-12 pr-4 text-sm font-medium text-slate-700 shadow-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+            />
+          </label>
 
           <div className="relative">
-            <button onClick={() => setShowNotif(!showNotif)} className="relative p-2 hover:bg-slate-100 rounded-md">
-              <Bell size={18} />
-              {unread > 0 && <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center">{unread}</span>}
+            <button
+              type="button"
+              onClick={() => setShowNotif(value => !value)}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-900 shadow-sm transition hover:border-blue-200 hover:text-blue-500"
+            >
+              <Bell size={20} />
+              {unread > 0 && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-white bg-red-500" />}
             </button>
             {showNotif && (
-              <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-lg shadow-lg max-h-96 overflow-auto">
-                <div className="p-3 text-sm font-medium border-b">შეტყობინებები</div>
-                {notifications.filter(n => n.recipientPn === user.personalNumber).length === 0 && (
-                  <div className="p-4 text-sm text-slate-400">მონაცემები არ მოიძებნა</div>
-                )}
-                {notifications.filter(n => n.recipientPn === user.personalNumber).map(n => (
-                  <button key={n.id} onClick={() => markNotificationRead(n.id)} className={`w-full text-left p-3 border-b hover:bg-slate-50 ${!n.read ? 'bg-teal-50' : ''}`}>
-                    <div className="text-sm font-medium">{n.title}</div>
-                    <div className="text-xs text-slate-500 mt-0.5">{n.body}</div>
-                  </button>
-                ))}
+              <div className="absolute right-0 mt-3 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                <div className="border-b border-slate-100 p-4 text-sm font-bold text-slate-950">შეტყობინებები</div>
+                <div className="max-h-96 overflow-auto">
+                  {notifications.filter(notification => notification.recipientPn === user?.personalNumber).length === 0 && (
+                    <div className="p-4 text-sm text-slate-500">მონაცემები არ მოიძებნა</div>
+                  )}
+                  {notifications.filter(notification => notification.recipientPn === user?.personalNumber).map(notification => (
+                    <button
+                      key={notification.id}
+                      type="button"
+                      onClick={() => markNotificationRead(notification.id)}
+                      className={`block w-full border-b border-slate-100 p-4 text-left transition hover:bg-slate-50 ${!notification.read ? 'bg-blue-50/70' : ''}`}
+                    >
+                      <span className="block text-sm font-semibold text-slate-950">{notification.title}</span>
+                      <span className="mt-1 block text-xs leading-5 text-slate-500">{notification.body}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
 
           <div className="relative">
-            <button onClick={() => setShowProfile(!showProfile)} className="flex items-center gap-2 p-2 hover:bg-slate-100 rounded-md text-sm">
-              <div className="w-7 h-7 rounded-full bg-teal-700 text-white flex items-center justify-center text-xs font-medium">
-                {user.fullName.charAt(0)}
-              </div>
-              <ChevronDown size={14} />
+            <button
+              type="button"
+              onClick={() => setShowProfile(value => !value)}
+              className="flex items-center gap-3 rounded-full p-1 transition hover:bg-slate-100"
+            >
+              <span className="relative flex h-10 w-10 items-center justify-center rounded-full bg-slate-700 text-sm font-bold text-white">
+                {(user?.fullName ?? 'O').charAt(0)}
+                <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
+              </span>
+              <ChevronDown size={18} className="hidden text-slate-700 sm:block" />
             </button>
             {showProfile && (
-              <div className="absolute right-0 mt-2 w-56 bg-white border border-slate-200 rounded-lg shadow-lg">
-                <div className="p-3 border-b">
-                  <div className="text-sm font-medium">{user.fullName}</div>
-                  <div className="text-xs text-slate-500">{user.personalNumber}</div>
+              <div className="absolute right-0 mt-3 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                <div className="border-b border-slate-100 p-4">
+                  <p className="text-sm font-bold text-slate-950">{user?.fullName}</p>
+                  <p className="mt-1 text-xs font-medium text-slate-500">{user ? roleLabels[user.role] : ''}</p>
                 </div>
-                <button onClick={() => { logout(); }} className="w-full flex items-center gap-2 p-3 text-sm hover:bg-slate-50 text-red-600">
-                  <LogOut size={16} /> {t('logout')}
-                </button>
+                <div className="space-y-3 p-4">
+                  <select
+                    value={currentUserPn ?? ''}
+                    onChange={(event) => setAs(event.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+                  >
+                    {employees.map(employee => (
+                      <option key={employee.id} value={employee.personalNumber}>{employee.fullName} - {roleLabels[employee.role]}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={lang}
+                    onChange={(event) => setLang(event.target.value as Lang)}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+                  >
+                    <option value="ka">ქართული</option>
+                    <option value="en">English</option>
+                  </select>
+                  <button type="button" onClick={logout} className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-600 transition hover:bg-red-50">
+                    <LogOut size={16} /> {t('logout') === 'logout' ? 'გასვლა' : t('logout')}
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-8">{children}</main>
+        <main className="px-4 py-6 lg:px-8 lg:py-8">{children}</main>
       </div>
     </div>
   );

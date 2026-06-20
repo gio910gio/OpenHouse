@@ -58,7 +58,7 @@ function App() {
 
   const content = (() => {
     switch (nav) {
-      case 'dashboard': return <Dashboard />;
+      case 'dashboard': return <Dashboard onNavigate={setNav} />;
       case 'employees': return <EmployeesHr />;
       case 'children': return <Children />;
       case 'users': return <Employees />;
@@ -110,7 +110,7 @@ function App() {
       if (basicsStatus === 'error') return errorSplash;
       return <Layout current={nav} onNavigate={setNav}>{content}</Layout>;
     }
-    if (view === 'login') return <Login />;
+    if (view === 'login') return <Login onBackToHome={() => navigate('/')} />;
     if (view === 'parent-login') {
       return <ParentLogin
         onBackToHome={() => navigate('/')}

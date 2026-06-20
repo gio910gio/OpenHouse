@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, Mail, MessageSquare } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, Mail, MessageSquare, RefreshCw, Loader2 } from 'lucide-react';
 import * as api from '../lib/api';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { DatePicker, formatDateKa } from '../ui/DatePicker';
 import {
   parseChildrenExcel, applyChildrenUpsert, downloadChildrenTemplate,
   type ParsedChildRow, type ParseError,
@@ -67,7 +68,7 @@ type EmployeeTableFilters = {
 };
 
 export function Employees() {
-  const { employees, loadBasics } = useStore();
+  const { employees, upsertEmployee } = useStore();
   const actor = useActor();
 
   const [filters, setFilters] = useState<EmployeeTableFilters>({
@@ -154,8 +155,13 @@ export function Employees() {
     if (!confirm(`დარწმუნებული ხართ რომ გსურთ მომხმარებლის ხელით ${action}?`)) return;
     setBusyId(e.id);
     try {
-      await api.updateEmployeeAccess(e.id, nextManualDisabled, actor.pn);
-      await loadBasics();
+      const saved = await api.updateEmployeeAccess(e.id, nextManualDisabled, actor.pn);
+      upsertEmployee(saved ?? {
+        ...e,
+        manualDisabled: nextManualDisabled,
+        manualDisabledAt: nextManualDisabled ? new Date().toISOString() : null,
+        manualDisabledBy: nextManualDisabled ? actor.pn : null,
+      });
       notify('ok', nextManualDisabled ? 'წვდომა ხელით გამორთულია' : 'ხელით გამორთვა მოხსნილია');
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'შეცდომა');
@@ -356,7 +362,8 @@ export function Employees() {
 }
 
 type ChildDraft = Child & { _new?: boolean };
-type ChildErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone', string>>;
+type ChildErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone' | 'email', string>>;
+type PersonLookupState = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
 type ChildTableFilters = {
   personalNumber: string;
   firstName: string;
@@ -372,7 +379,7 @@ function computeChildStatus(c: Child): ChildStatus {
   if (c.computedStatus === 'active' || c.computedStatus === 'passive' || c.computedStatus === 'suspended') {
     return c.computedStatus;
   }
-  return c.active ? 'active' : 'suspended';
+  return 'suspended';
 }
 function childAge(birthDate?: string): number | null {
   if (!birthDate) return null;
@@ -440,7 +447,7 @@ function ChildrenExcelModal({
   existing, onApply, onClose,
 }: {
   existing: Child[];
-  onApply: (merged: Child[], added: number, updated: number) => void;
+  onApply: (merged: Child[], parsed: ParsedChildRow[], added: number, updated: number) => Promise<void> | void;
   onClose: () => void;
 }) {
   const [fileName, setFileName] = useState('');
@@ -471,12 +478,14 @@ function ChildrenExcelModal({
 
   const apply = () => {
     setBusy(true);
-    try {
+    void (async () => {
       const { merged, added, updated } = applyChildrenUpsert(existing, parsed);
-      onApply(merged, added, updated);
-    } finally {
-      setBusy(false);
-    }
+      try {
+        await onApply(merged, parsed, added, updated);
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   return (
@@ -615,6 +624,10 @@ export function Children() {
   const [toast, setToast] = useState<Toast>(null);
   const [deleteTarget, setDeleteTarget] = useState<Child | null>(null);
   const [excelOpen, setExcelOpen] = useState(false);
+  const [personLookupState, setPersonLookupState] = useState<PersonLookupState>('idle');
+  const [personLookupMessage, setPersonLookupMessage] = useState('');
+  const [autoLookupEnabled, setAutoLookupEnabled] = useState(false);
+  const lookupRequestId = useRef(0);
 
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
@@ -668,10 +681,13 @@ export function Children() {
 
   const openCreate = () => {
     setErrors({});
+    setPersonLookupState('idle');
+    setPersonLookupMessage('');
+    setAutoLookupEnabled(true);
     setEditing({
       id: '', personalNumber: '', fullName: '',
       firstName: '', lastName: '', birthDate: '',
-      parentName: '', phone: '+995 ', address: '', note: '',
+      parentName: '', phone: '+995 ', email: '', address: '', note: '',
       lastVisitDate: null, lastVisitMonth: null, isForeigner: false,
       computedStatus: 'suspended', active: false, _new: true,
     });
@@ -679,6 +695,9 @@ export function Children() {
 
   const openEdit = (c: Child) => {
     setErrors({});
+    setPersonLookupState('idle');
+    setPersonLookupMessage('');
+    setAutoLookupEnabled(false);
     const nm = childName(c);
     setEditing({
       ...c,
@@ -686,6 +705,71 @@ export function Children() {
       lastName: c.lastName || nm.last,
       _new: false,
     });
+  };
+
+  const resetPersonLookup = () => {
+    lookupRequestId.current += 1;
+    setPersonLookupState('idle');
+    setPersonLookupMessage('');
+  };
+
+  const lookupPerson = useCallback(async (personalNumber: string) => {
+    const pn = personalNumber.trim();
+    if (!/^\d{11}$/.test(pn)) {
+      setPersonLookupState('idle');
+      setPersonLookupMessage('');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setPersonLookupState('error');
+      setPersonLookupMessage('RS.GE რეესტრის ძებნა არ არის კონფიგურირებული. სახელი და გვარი შეიყვანეთ ხელით.');
+      return;
+    }
+
+    const requestId = ++lookupRequestId.current;
+    setPersonLookupState('loading');
+    setPersonLookupMessage('მიმდინარეობს RS.GE რეესტრში ძებნა...');
+    try {
+      const result = await api.lookupPersonByPersonalNumber(pn);
+      if (lookupRequestId.current !== requestId) return;
+      if (!result.found || (!result.firstName && !result.lastName)) {
+        setPersonLookupState('not-found');
+        setPersonLookupMessage('პირი ვერ მოიძებნა. შეამოწმეთ პირადი ნომერი ან შეიყვანეთ სახელი და გვარი ხელით.');
+        return;
+      }
+      setEditing(current => {
+        if (!current || current.isForeigner || current.personalNumber.trim() !== pn) return current;
+        return { ...current, firstName: result.firstName, lastName: result.lastName };
+      });
+      setErrors(current => ({ ...current, firstName: undefined, lastName: undefined }));
+      setPersonLookupState('found');
+      setPersonLookupMessage('მონაცემები მოიძებნა. საჭიროების შემთხვევაში შეგიძლიათ შეასწოროთ.');
+    } catch (error) {
+      if (lookupRequestId.current !== requestId) return;
+      setPersonLookupState('error');
+      setPersonLookupMessage(
+        error instanceof Error
+          ? `${error.message}. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.`
+          : 'RS.GE რეესტრთან დაკავშირება ვერ მოხერხდა. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.',
+      );
+    }
+  }, []);
+
+  const lookupPersonalNumber = editing?.personalNumber ?? '';
+  const lookupIsForeigner = !!editing?.isForeigner;
+
+  useEffect(() => {
+    if (lookupIsForeigner || !autoLookupEnabled) return;
+    const pn = lookupPersonalNumber.trim();
+    if (!/^\d{11}$/.test(pn)) return;
+    const timer = window.setTimeout(() => { void lookupPerson(pn); }, 450);
+    return () => window.clearTimeout(timer);
+  }, [lookupPersonalNumber, lookupIsForeigner, autoLookupEnabled, lookupPerson]);
+
+  const closeEditor = () => {
+    resetPersonLookup();
+    setAutoLookupEnabled(false);
+    setEditing(null);
   };
 
   const validate = (d: ChildDraft): ChildErrors => {
@@ -711,6 +795,9 @@ export function Children() {
       const digits = d.phone.replace(/\D/g, '');
       if (digits.length < 12 || digits.length > 13) errs.phone = 'ფორმატი: +995 5XX XX XX XX';
     }
+    if (d.email && d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) {
+      errs.email = 'ელფოსტის ფორმატი არასწორია';
+    }
     return errs;
   };
 
@@ -728,21 +815,22 @@ export function Children() {
         computedStatus: computeChildStatus(editing),
         active: computeChildStatus(editing) === 'active',
       };
-      // Optimistic store update — works in demo mode and reflects instantly when connected
-      upsertChild({ ...payload, id: payload.id || `c_${Date.now()}` });
       if (isSupabaseConfigured) {
         try {
-          if (editing._new) await api.createChild(payload, actor.pn);
-          else await api.updateChild(payload, actor.pn);
-          await loadBasics();
+          const saved = editing._new
+            ? await api.createChild(payload, actor.pn)
+            : await api.updateChild(payload, actor.pn);
+          upsertChild(saved ?? payload);
         } catch (e) {
           notify('err', e instanceof Error ? e.message : 'შეცდომა');
           setBusy(false);
           return;
         }
+      } else {
+        upsertChild({ ...payload, id: payload.id || `c_${Date.now()}` });
       }
       notify('ok', 'შენახულია');
-      setEditing(null);
+      closeEditor();
     } finally { setBusy(false); }
   };
 
@@ -763,6 +851,23 @@ export function Children() {
     } finally { setBusy(false); }
   };
 
+  const openDelete = async (c: Child) => {
+    if (!isSupabaseConfigured) {
+      setDeleteTarget(c);
+      return;
+    }
+    try {
+      const guard = await api.canDeleteChild(c.personalNumber);
+      if (!guard.ok) {
+        notify('err', guard.reason ?? 'წაშლა შეუძლებელია');
+        return;
+      }
+      setDeleteTarget(c);
+    } catch (e) {
+      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+    }
+  };
+
   const sortIcon = (key: typeof sortBy) => sortBy !== key ? null : (sortDir === 'asc' ? <ChevronUp size={12} className="inline ml-1" /> : <ChevronDown size={12} className="inline ml-1" />);
 
   const renderActions = (c: Child) => (
@@ -779,7 +884,7 @@ export function Children() {
       )}
       {canDelete && (
         <button title="წაშლა" className="p-1.5 rounded hover:bg-red-50 text-red-600"
-                onClick={(e) => { e.stopPropagation(); setDeleteTarget(c); }}>
+                onClick={(e) => { e.stopPropagation(); void openDelete(c); }}>
           <Trash2 size={14} />
         </button>
       )}
@@ -938,18 +1043,63 @@ export function Children() {
 
       {/* Create / edit modal */}
       {editing && (
-        <Modal title={editing._new ? 'ახალი ბავშვის დამატება' : 'ბავშვის რედაქტირება'} onClose={() => setEditing(null)}>
+        <Modal title={editing._new ? 'ახალი ბავშვის დამატება' : 'ბავშვის რედაქტირება'} onClose={closeEditor}>
           <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={!!editing.isForeigner}
-                onChange={e => setEditing({ ...editing, isForeigner: e.target.checked })} />
+                onChange={e => {
+                  const isForeigner = e.target.checked;
+                  resetPersonLookup();
+                  setAutoLookupEnabled(!isForeigner);
+                  setEditing({ ...editing, isForeigner });
+                }} />
               უცხოელია (პასპორტი/ID)
             </label>
             <Field label="პ/ნ / პასპორტი *">
-              <Input value={editing.personalNumber} maxLength={20}
-                onChange={e => setEditing({ ...editing, personalNumber: e.target.value })}
-                placeholder={editing.isForeigner ? 'მაგ: FR-2018-1234' : '11 ციფრი'} />
+              <div className="relative">
+                <Input
+                  value={editing.personalNumber}
+                  maxLength={editing.isForeigner ? 20 : 11}
+                  inputMode={editing.isForeigner ? 'text' : 'numeric'}
+                  className="w-full pr-11"
+                  onChange={e => {
+                    const personalNumber = editing.isForeigner
+                      ? e.target.value
+                      : e.target.value.replace(/\D/g, '').slice(0, 11);
+                    resetPersonLookup();
+                    setAutoLookupEnabled(!editing.isForeigner);
+                    setErrors(current => ({ ...current, personalNumber: undefined }));
+                    setEditing({ ...editing, personalNumber });
+                  }}
+                  placeholder={editing.isForeigner ? 'მაგ: FR-2018-1234' : '11 ციფრი'}
+                />
+                {!editing.isForeigner && (
+                  <button
+                    type="button"
+                    title="RS.GE რეესტრში ხელახლა ძებნა"
+                    aria-label="RS.GE რეესტრში ხელახლა ძებნა"
+                    onClick={() => { setAutoLookupEnabled(true); void lookupPerson(editing.personalNumber); }}
+                    disabled={personLookupState === 'loading' || !/^\d{11}$/.test(editing.personalNumber.trim())}
+                    className="absolute inset-y-0 right-1 my-auto inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {personLookupState === 'loading'
+                      ? <Loader2 size={16} className="animate-spin" />
+                      : <RefreshCw size={16} />}
+                  </button>
+                )}
+              </div>
               {errors.personalNumber && <div className="text-xs text-red-600 mt-1">{errors.personalNumber}</div>}
+              {!editing.isForeigner && personLookupMessage && (
+                <div className={`mt-1.5 text-xs ${
+                  personLookupState === 'found'
+                    ? 'text-emerald-700'
+                    : personLookupState === 'loading'
+                      ? 'text-slate-500'
+                      : 'text-red-600'
+                }`}>
+                  {personLookupMessage}
+                </div>
+              )}
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="სახელი *">
@@ -964,8 +1114,7 @@ export function Children() {
               </Field>
             </div>
             <Field label={t('birth_date')}>
-              <Input type="date" value={editing.birthDate ?? ''}
-                onChange={e => setEditing({ ...editing, birthDate: e.target.value })} />
+              <DatePicker value={editing.birthDate ?? ''} onChange={value => setEditing({ ...editing, birthDate: value })} />
               {errors.birthDate && <div className="text-xs text-red-600 mt-1">{errors.birthDate}</div>}
             </Field>
             <Field label="მშობლის სახელი/გვარი">
@@ -977,6 +1126,12 @@ export function Children() {
                 onChange={e => setEditing({ ...editing, phone: e.target.value })}
                 placeholder="+995 5XX XX XX XX" />
               {errors.phone && <div className="text-xs text-red-600 mt-1">{errors.phone}</div>}
+            </Field>
+            <Field label="ელფოსტა">
+              <Input type="email" maxLength={200} value={editing.email ?? ''}
+                onChange={e => setEditing({ ...editing, email: e.target.value })}
+                placeholder="example@mail.com" />
+              {errors.email && <div className="text-xs text-red-600 mt-1">{errors.email}</div>}
             </Field>
             <Field label="მისამართი">
               <textarea rows={2} maxLength={500} value={editing.address ?? ''}
@@ -995,7 +1150,7 @@ export function Children() {
               </div>
             )}
             <div className="flex gap-2 pt-2 justify-end">
-              <Button variant="secondary" onClick={() => setEditing(null)} disabled={busy}>{t('close')}</Button>
+              <Button variant="secondary" onClick={closeEditor} disabled={busy}>{t('close')}</Button>
               <Button onClick={save} disabled={busy}>{busy ? 'იტვირთება...' : t('save')}</Button>
             </div>
           </div>
@@ -1023,7 +1178,7 @@ export function Children() {
                 <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-sm">
                   <div className="text-slate-500">სახელი</div><div>{nm.first || '—'}</div>
                   <div className="text-slate-500">გვარი</div><div>{nm.last || '—'}</div>
-                  <div className="text-slate-500">დაბ. თარიღი</div><div>{viewing.birthDate ?? '—'}</div>
+                  <div className="text-slate-500">დაბ. თარიღი</div><div>{formatDateKa(viewing.birthDate)}</div>
                   <div className="text-slate-500">ასაკი</div><div>{age !== null ? `${age} წ` : '—'}</div>
                   <div className="text-slate-500">უცხოელია</div><div>{viewing.isForeigner ? 'კი' : 'არა'}</div>
                 </div>
@@ -1035,6 +1190,8 @@ export function Children() {
                   <div className="text-slate-500">მშობელი</div><div>{viewing.parentName || '—'}</div>
                   <div className="text-slate-500">ტელეფონი</div>
                   <div>{viewing.phone ? <a href={`tel:${viewing.phone.replace(/\s/g, '')}`} className="text-teal-700 hover:underline">{formatPhone(viewing.phone)}</a> : '—'}</div>
+                  <div className="text-slate-500">ელფოსტა</div>
+                  <div>{viewing.email ? <a href={`mailto:${viewing.email}`} className="text-teal-700 hover:underline">{viewing.email}</a> : '—'}</div>
                   <div className="text-slate-500">მისამართი</div><div>{viewing.address || '—'}</div>
                 </div>
               </div>
@@ -1099,10 +1256,22 @@ export function Children() {
         <ChildrenExcelModal
           existing={children}
           onClose={() => setExcelOpen(false)}
-          onApply={(merged, added, updated) => {
-            setChildren(merged);
+          onApply={async (merged, parsed, added, updated) => {
+            if (isSupabaseConfigured) {
+              const byPn = new Map(children.map(c => [c.personalNumber, c]));
+              const mergedByPn = new Map(merged.map(c => [c.personalNumber, c]));
+              for (const row of parsed) {
+                const next = mergedByPn.get(row.personalNumber);
+                if (!next) continue;
+                if (byPn.has(row.personalNumber)) await api.updateChild(next, actor.pn);
+                else await api.createChild(next, actor.pn);
+              }
+              await loadBasics();
+            } else {
+              setChildren(merged);
+            }
             setExcelOpen(false);
-            notify('ok', `Excel ატვირთვა: ➕ დამატებული ${added} · 🔄 განახლებული ${updated}`);
+            notify('ok', `Excel ატვირთვა: + დამატებული ${added} · განახლებული ${updated}`);
           }}
         />
       )}
@@ -1114,7 +1283,7 @@ export function Children() {
 
 export function ReferenceData() {
   const t = useT();
-  const { programs, funders, statuses, visitTimes, loadBasics } = useStore();
+  const { programs, funders, statuses, visitTimes, upsertRef, setRefs } = useStore();
   const actor = useActor();
   const [tab, setTab] = useState<api.RefKind>('programs');
   const data = tab === 'programs' ? programs : tab === 'funders' ? funders : tab === 'statuses' ? statuses : visitTimes;
@@ -1122,6 +1291,13 @@ export function ReferenceData() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
+  const storeRefKind = (kind: api.RefKind) => kind === 'visit_times' ? 'visitTimes' : kind;
+  const loadRefKind = (kind: api.RefKind) => {
+    if (kind === 'programs') return api.getPrograms();
+    if (kind === 'funders') return api.getFunders();
+    if (kind === 'statuses') return api.getStatuses();
+    return api.getVisitTimes();
+  };
 
   const canManage = api.canManageReference(actor.role);
   const canApprove = api.canApprove(actor.role);
@@ -1130,9 +1306,10 @@ export function ReferenceData() {
     if (!editing) return;
     setBusy(true);
     try {
-      if (editing._new) await api.createRef(tab, editing, actor.role, actor.pn);
-      else await api.updateRef(tab, editing, actor.role, actor.pn);
-      await loadBasics();
+      const saved = editing._new
+        ? await api.createRef(tab, editing, actor.role, actor.pn)
+        : await api.updateRef(tab, editing, actor.role, actor.pn);
+      upsertRef(storeRefKind(tab), saved ?? { ...editing, state: actor.role === 'manager' && editing.state === 'active' ? 'pending' : editing.state });
       notify('ok', 'შენახულია');
       setEditing(null);
     } catch (e) {
@@ -1144,8 +1321,8 @@ export function ReferenceData() {
     if (!editing || editing._new) return;
     setBusy(true);
     try {
-      await api.approveRef(tab, editing, actor.pn);
-      await loadBasics();
+      const saved = await api.approveRef(tab, editing, actor.pn);
+      upsertRef(storeRefKind(tab), saved ?? { ...editing, state: 'active' });
       notify('ok', 'დადასტურებულია');
       setEditing(null);
     } catch (e) {
@@ -1159,7 +1336,7 @@ export function ReferenceData() {
     setBusy(true);
     try {
       await api.deleteRef(tab, editing, actor.pn);
-      await loadBasics();
+      setRefs(storeRefKind(tab), await loadRefKind(tab));
       notify('ok', 'წაშლილია');
       setEditing(null);
     } catch (e) {
@@ -1230,7 +1407,7 @@ export function ReferenceData() {
 
 export function Tariffs() {
   const t = useT();
-  const { tariffs, employees, programs, funders, statuses, visitTimes, loadBasics } = useStore();
+  const { tariffs, employees, programs, funders, statuses, visitTimes, setTariffs } = useStore();
   const actor = useActor();
   const [editing, setEditing] = useState<(Tariff & { _new?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1296,7 +1473,7 @@ export function Tariffs() {
     try {
       if (editing._new) await api.createTariff(editing, actor.pn);
       else await api.updateTariff(editing, actor.pn);
-      await loadBasics();
+      setTariffs(await api.getTariffs());
       notify('ok', 'შენახულია');
       setEditing(null);
     } catch (e) {
@@ -1310,7 +1487,7 @@ export function Tariffs() {
     setBusy(true);
     try {
       await api.deleteTariff(editing, actor.pn);
-      await loadBasics();
+      setTariffs(await api.getTariffs());
       notify('ok', 'წაშლილია');
       setEditing(null);
     } catch (e) {
@@ -1419,7 +1596,7 @@ export function Tariffs() {
                   <Td>{statusName(x.statusCode)}</Td>
                   <Td>{x.visitTime || '—'}</Td>
                   <Td className="font-medium">{Number(x.price || 0).toFixed(2)}</Td>
-                  <Td className="font-mono text-xs">{x.validFrom ?? '—'}</Td>
+                  <Td className="text-xs">{formatDateKa(x.validFrom)}</Td>
                   <Td>{x.active ? <Badge tone="green">{t('active')}</Badge> : <Badge tone="slate">{t('inactive')}</Badge>}</Td>
                 </tr>
               );
@@ -1463,7 +1640,7 @@ export function Tariffs() {
               </Select>
             </Field>
             <Field label={t('price')}><Input type="number" value={editing.price} onChange={e => setEditing({ ...editing, price: +e.target.value })} /></Field>
-            <Field label="ფასის ძალაში შესვლის თარიღი"><Input type="date" value={editing.validFrom ?? ''} onChange={e => setEditing({ ...editing, validFrom: e.target.value })} /></Field>
+            <Field label="ფასის ძალაში შესვლის თარიღი"><DatePicker value={editing.validFrom ?? ''} onChange={value => setEditing({ ...editing, validFrom: value })} /></Field>
             {!editing._new && history.length > 0 && (
               <div className="pt-2">
                 <div className="text-xs font-medium text-slate-600 mb-1">ტარიფის ისტორია</div>
@@ -1474,7 +1651,7 @@ export function Tariffs() {
                   {history.map(h => (
                     <div key={h.id} className="grid grid-cols-[88px_minmax(170px,1fr)_120px] items-center px-3 py-1 border-t border-slate-100">
                       <div className="font-medium">{Number(h.price || 0).toFixed(2)}</div>
-                      <div className="font-mono whitespace-nowrap">{h.validFrom ?? '—'} → {h.validTo ?? '…'}</div>
+                      <div className="whitespace-nowrap">{formatDateKa(h.validFrom)} → {h.validTo ? formatDateKa(h.validTo) : '…'}</div>
                       <div className="text-left">{h.validTo ? <Badge tone="slate">დახურული</Badge> : <Badge tone="green">მიმდინარე</Badge>}</div>
                     </div>
                   ))}

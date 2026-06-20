@@ -2,6 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --primary-navy: #104c4b;
+  --primary-blue: #3b82f6;
+  --bg-main: #f8fafc;
+  --card-radius: 16px;
+  --sidebar-width: 280px;
+  --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  font-family: Inter, "BPG Arial", "Noto Sans Georgian", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-main);
+  font-family: Inter, "BPG Arial", "Noto Sans Georgian", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
 .sidebar-hide-scroll {
   scrollbar-width: none;
   -ms-overflow-style: none;

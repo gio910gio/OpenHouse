@@ -76,6 +76,7 @@ export interface Child {
   birthDate?: string;
   parentName?: string;
   phone?: string;
+  email?: string;
   address?: string;
   note?: string;
   lastVisitDate?: string | null;

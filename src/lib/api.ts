@@ -8,6 +8,30 @@ export function splitFullName(fullName: string): { first: string; last: string }
   return { first: parts[0], last: parts.slice(1).join(' ') };
 }
 
+export type PersonLookupResult = {
+  found: boolean;
+  firstName: string;
+  lastName: string;
+};
+
+export async function lookupPersonByPersonalNumber(personalNumber: string): Promise<PersonLookupResult> {
+  const pn = personalNumber.trim();
+  if (!/^\d{11}$/.test(pn)) throw new Error('პ/ნ უნდა იყოს 11 ციფრი');
+
+  const { data, error } = await supabase.functions.invoke<PersonLookupResult & { error?: string }>('civil-registry-person-lookup', {
+    body: { personalNumber: pn },
+  });
+  if (error) throw new Error('RS.GE რეესტრთან დაკავშირება ვერ მოხერხდა');
+  if (!data) throw new Error('RS.GE რეესტრის პასუხი ვერ დამუშავდა');
+  if (data.error) throw new Error(data.error);
+
+  return {
+    found: !!data.found,
+    firstName: data.firstName?.trim() ?? '',
+    lastName: data.lastName?.trim() ?? '',
+  };
+}
+
 function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): Employee {
   const dbFirst = (r.first_name as string | null) ?? '';
   const dbLast = (r.last_name as string | null) ?? '';
@@ -56,6 +80,17 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
   };
 }
 
+async function mapEmployeeRow(r: Record<string, unknown>): Promise<Employee> {
+  const pnById = new Map<string, string>();
+  const managerId = r.manager_id as string | null;
+  if (managerId) {
+    const { data, error } = await supabase.from('employees').select('personal_number').eq('id', managerId).maybeSingle();
+    if (error) throw error;
+    if (data?.personal_number) pnById.set(managerId, data.personal_number as string);
+  }
+  return mapEmployee(r, pnById);
+}
+
 function mapChild(r: Record<string, unknown>): Child {
   const computedStatus = (r.computed_status as Child['computedStatus'] | null) ?? 'suspended';
   const lastVisitMonth = (r.last_visit_month as string | null) ?? null;
@@ -64,8 +99,14 @@ function mapChild(r: Record<string, unknown>): Child {
     personalNumber: r.personal_number as string,
     fullName: (r.full_name as string) ?? '',
     birthDate: (r.birth_date as string | null) ?? undefined,
+    parentName: (r.parent_name as string | null) ?? undefined,
+    phone: (r.phone as string | null) ?? undefined,
+    email: (r.email as string | null) ?? undefined,
+    address: (r.address as string | null) ?? undefined,
+    note: (r.note as string | null) ?? undefined,
     lastVisitDate: lastVisitMonth,
     lastVisitMonth,
+    isForeigner: !!r.is_foreigner,
     computedStatus,
     active: computedStatus === 'active',
   };
@@ -466,17 +507,23 @@ export async function createEmployee(e: Employee, actorPn: string): Promise<Empl
   if (error) throw error;
   if (!data) throw new Error('თანამშრომელი ვერ შეიქმნა');
   await createAuditLog({ actorPn, action: 'create', entity: 'employees', entityId: (data?.id as string) ?? e.personalNumber, newValue: e });
-  return mapEmployee(data, new Map([[data.id as string, data.personal_number as string]]));
+  return mapEmployeeRow(data);
 }
 
-export async function updateEmployee(e: Employee, actorPn: string) {
+export async function getEmployeeById(id: string): Promise<Employee | null> {
+  const { data, error } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data ? mapEmployeeRow(data) : null;
+}
+
+export async function updateEmployee(e: Employee, actorPn: string): Promise<Employee | null> {
   const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', e.id).maybeSingle();
   if (eOld) throw eOld;
   if (!old) throw new Error('თანამშრომელი ვერ მოიძებნა');
   const manager_id = await managerIdForPn(e.managerPn);
   const fullName = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.fullName;
   const status = e.status ?? 'active';
-  const { error } = await supabase.from('employees').update({
+  const { data, error } = await supabase.from('employees').update({
     personal_number: e.personalNumber,
     full_name: fullName,
     first_name: e.firstName ?? '',
@@ -489,7 +536,7 @@ export async function updateEmployee(e: Employee, actorPn: string) {
     active: status === 'active',
     must_change_password: e.mustChangePassword,
     manager_id,
-  }).eq('id', e.id);
+  }).eq('id', e.id).select().maybeSingle();
   if (error) throw error;
   const oldPn = old.personal_number as string;
   if (oldPn && oldPn !== e.personalNumber) {
@@ -504,17 +551,18 @@ export async function updateEmployee(e: Employee, actorPn: string) {
     if (pnUpdateError) throw pnUpdateError;
   }
   await createAuditLog({ actorPn, action: 'update', entity: 'employees', entityId: e.id, oldValue: old, newValue: e });
+  return data ? mapEmployeeRow(data) : null;
 }
 
-export async function updateEmployeeAccess(id: string, manualDisabled: boolean, actorPn: string) {
+export async function updateEmployeeAccess(id: string, manualDisabled: boolean, actorPn: string): Promise<Employee | null> {
   const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
   if (eOld) throw eOld;
   const now = new Date().toISOString();
-  const { error } = await supabase.from('employees').update({
+  const { data, error } = await supabase.from('employees').update({
     manual_disabled: manualDisabled,
     manual_disabled_at: manualDisabled ? now : null,
     manual_disabled_by: manualDisabled ? actorPn : null,
-  }).eq('id', id);
+  }).eq('id', id).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({
     actorPn,
@@ -524,6 +572,7 @@ export async function updateEmployeeAccess(id: string, manualDisabled: boolean, 
     oldValue: old,
     newValue: { manualDisabled },
   });
+  return data ? mapEmployeeRow(data) : null;
 }
 
 export type OneTimeCodeChannel = 'email' | 'sms' | 'both';
@@ -542,32 +591,52 @@ export async function resendTempPassword(id: string, actorPn: string, channel: O
   });
 }
 
-export async function softDeleteEmployee(id: string, reason: string, actorPn: string) {
-  const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
-  if (eOld) throw eOld;
-  const { error } = await supabase.from('employees').update({
-    deleted_at: new Date().toISOString(),
-    delete_reason: reason,
-    active: false,
-    status: 'inactive',
-  }).eq('id', id);
-  if (error) throw error;
-  await createAuditLog({ actorPn, action: 'soft_delete', entity: 'employees', entityId: id, oldValue: old, newValue: { reason } });
-}
+const EMPLOYEE_REFERENCE_ERROR = 'წაშლა შეუძლებელია — არსებობს დაკავშირებული ჩანაწერები';
 
-export async function canDeleteEmployee(pn: string): Promise<{ ok: boolean; reason?: string }> {
+export async function checkEmployeeHasReferences(pn: string): Promise<boolean> {
   const checks: [string, string][] = [
-    ['monthly_plans', 'employee_pn'],
     ['reports', 'employee_pn'],
     ['payroll_entries', 'employee_pn'],
-    ['tariffs', 'personal_number'],
-    ['deviations', 'employee_pn'],
+    ['monthly_plans', 'employee_pn'],
   ];
   for (const [table, col] of checks) {
     const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, pn);
     if (error) throw error;
-    if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
+    if ((count ?? 0) > 0) return true;
   }
+  return false;
+}
+
+export async function softDeleteEmployee(id: string, reason: string, actorPn: string) {
+  const deletionReason = reason.trim();
+  if (!deletionReason) throw new Error('მიზეზი სავალდებულოა');
+
+  const { data: old, error: eOld } = await supabase.from('employees').select('*').eq('id', id).maybeSingle();
+  if (eOld) throw eOld;
+  if (!old) throw new Error('თანამშრომელი ვერ მოიძებნა');
+
+  const { data: actor, error: actorError } = await supabase.from('employees').select('id').eq('personal_number', actorPn).maybeSingle();
+  if (actorError) throw actorError;
+  if (!actor) throw new Error('მოქმედი მომხმარებელი ვერ მოიძებნა');
+
+  const hasReferences = await checkEmployeeHasReferences(old.personal_number as string);
+  if (hasReferences) throw new Error(EMPLOYEE_REFERENCE_ERROR);
+
+  const newValue = {
+    deleted_at: new Date().toISOString(),
+    deleted_by: actor.id as string,
+    deletion_reason: deletionReason,
+    active: false,
+    status: 'inactive',
+  };
+  const { error } = await supabase.from('employees').update(newValue).eq('id', id);
+  if (error) throw error;
+  await createAuditLog({ actorPn, action: 'soft_delete_employee', entity: 'employees', entityId: id, oldValue: old, newValue });
+}
+
+export async function canDeleteEmployee(pn: string): Promise<{ ok: boolean; reason?: string }> {
+  const hasReferences = await checkEmployeeHasReferences(pn);
+  if (hasReferences) return { ok: false, reason: EMPLOYEE_REFERENCE_ERROR };
   return { ok: true };
 }
 
@@ -581,26 +650,43 @@ export async function deleteEmployee(e: Employee, actorPn: string) {
 
 // ---------- children ----------
 
-export async function createChild(c: Child, actorPn: string) {
+export async function createChild(c: Child, actorPn: string): Promise<Child> {
   const { data, error } = await supabase.from('children').insert({
     personal_number: c.personalNumber,
     full_name: c.fullName,
     birth_date: c.birthDate || null,
+    parent_name: c.parentName || null,
+    phone: c.phone || null,
+    email: c.email || null,
+    address: c.address || null,
+    note: c.note || null,
+    is_foreigner: !!c.isForeigner,
+    active: false,
+    computed_status: 'suspended',
   }).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'create', entity: 'children', entityId: (data?.id as string) ?? c.personalNumber, newValue: c });
+  if (!data) throw new Error('ბავშვი ვერ შეიქმნა');
+  return mapChild(data);
 }
 
-export async function updateChild(c: Child, actorPn: string) {
+export async function updateChild(c: Child, actorPn: string): Promise<Child | null> {
   const { data: old, error: eOld } = await supabase.from('children').select('*').eq('id', c.id).maybeSingle();
   if (eOld) throw eOld;
-  const { error } = await supabase.from('children').update({
+  const { data, error } = await supabase.from('children').update({
     personal_number: c.personalNumber,
     full_name: c.fullName,
     birth_date: c.birthDate || null,
-  }).eq('id', c.id);
+    parent_name: c.parentName || null,
+    phone: c.phone || null,
+    email: c.email || null,
+    address: c.address || null,
+    note: c.note || null,
+    is_foreigner: !!c.isForeigner,
+  }).eq('id', c.id).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update', entity: 'children', entityId: c.id, oldValue: old, newValue: c });
+  return data ? mapChild(data) : null;
 }
 
 export async function canDeleteChild(pn: string): Promise<{ ok: boolean; reason?: string }> {
@@ -609,18 +695,20 @@ export async function canDeleteChild(pn: string): Promise<{ ok: boolean; reason?
     ['report_items', 'child_pn'],
     ['deviations', 'child_pn'],
   ];
+  const blockers: string[] = [];
   for (const [table, col] of checks) {
     const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, pn);
     if (error) throw error;
-    if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
+    if ((count ?? 0) > 0) blockers.push(table);
   }
+  if (blockers.length > 0) return { ok: false, reason: `წაშლა შეუძლებელია — არსებობს დაკავშირებული ჩანაწერები: ${blockers.join(', ')}` };
   return { ok: true };
 }
 
 export async function deleteChild(c: Child, actorPn: string) {
   const guard = await canDeleteChild(c.personalNumber);
   if (!guard.ok) throw new Error(guard.reason ?? 'delete blocked');
-  const { error } = await supabase.from('children').delete().eq('id', c.id);
+  const { error } = await supabase.from('children').delete().eq('personal_number', c.personalNumber);
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'delete', entity: 'children', entityId: c.id, oldValue: c });
 }
@@ -645,7 +733,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
   ];
 }
 
-export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: string) {
+export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: string): Promise<RefItem | null> {
   const state = r.state === 'inactive' ? 'inactive' : initialRefState(role);
   const { data, error } = await supabase.from(kind).insert({
     code: r.code, name: r.name, state,
@@ -655,29 +743,32 @@ export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: 
   }
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'create', entity: kind, entityId: (data?.id as string) ?? r.code, newValue: { ...r, state } });
+  return data ? mapRef(data) : null;
 }
 
-export async function updateRef(kind: RefKind, r: RefItem, role: Role, actorPn: string) {
+export async function updateRef(kind: RefKind, r: RefItem, role: Role, actorPn: string): Promise<RefItem | null> {
   const { data: old, error: eOld } = await supabase.from(kind).select('*').eq('id', r.id).maybeSingle();
   if (eOld && kind === 'visit_times') {
     throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
   }
   if (eOld) throw eOld;
   const state = role === 'manager' && r.state === 'active' ? 'pending' : r.state;
-  const { error } = await supabase.from(kind).update({
+  const { data, error } = await supabase.from(kind).update({
     code: r.code, name: r.name, state,
-  }).eq('id', r.id);
+  }).eq('id', r.id).select().maybeSingle();
   if (error && kind === 'visit_times') {
     throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
   }
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update', entity: kind, entityId: r.id, oldValue: old, newValue: { ...r, state } });
+  return data ? mapRef(data) : null;
 }
 
-export async function approveRef(kind: RefKind, r: RefItem, actorPn: string) {
-  const { error } = await supabase.from(kind).update({ state: 'active' }).eq('id', r.id);
+export async function approveRef(kind: RefKind, r: RefItem, actorPn: string): Promise<RefItem | null> {
+  const { data, error } = await supabase.from(kind).update({ state: 'active' }).eq('id', r.id).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'approve', entity: kind, entityId: r.id, oldValue: r, newValue: { ...r, state: 'active' } });
+  return data ? mapRef(data) : null;
 }
 
 export async function canDeleteRef(kind: RefKind, code: string): Promise<{ ok: boolean; reason?: string }> {
@@ -814,7 +905,7 @@ export async function updateEmployeeHr(id: string, patch: {
   hasFixedSalary?: boolean;
   hasPerVisit?: boolean;
   hasBonus?: boolean;
-}, actorPn: string) {
+}, actorPn: string): Promise<Employee | null> {
   const row: Record<string, unknown> = {};
   if ('hireDate' in patch) row.hire_date = patch.hireDate ?? null;
   if ('leaveDate' in patch) row.leave_date = patch.leaveDate ?? null;
@@ -831,9 +922,10 @@ export async function updateEmployeeHr(id: string, patch: {
   if ('hasFixedSalary' in patch) row.has_fixed_salary = !!patch.hasFixedSalary;
   if ('hasPerVisit' in patch) row.has_per_visit = !!patch.hasPerVisit;
   if ('hasBonus' in patch) row.has_bonus = !!patch.hasBonus;
-  const { error } = await supabase.from('employees').update(row).eq('id', id);
+  const { data, error } = await supabase.from('employees').update(row).eq('id', id).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update_hr', entity: 'employees', entityId: id, newValue: row });
+  return data ? mapEmployeeRow(data) : null;
 }
 
 function mapFsv(r: Record<string, unknown>): FixedSalaryVersion {
@@ -858,7 +950,7 @@ export async function getFixedSalaryHistory(employeeId: string): Promise<FixedSa
 
 export async function addFixedSalaryVersion(args: {
   employeeId: string; amount: number; validFrom: string; comment: string;
-}, actorPn: string) {
+}, actorPn: string): Promise<Employee | null> {
   const { data: current, error: eCur } = await supabase
     .from('employee_fixed_salary_versions')
     .select('*').eq('employee_id', args.employeeId).is('valid_to', null);
@@ -880,8 +972,14 @@ export async function addFixedSalaryVersion(args: {
     created_by: actor?.id ?? null,
   });
   if (error) throw error;
-  await supabase.from('employees').update({ has_fixed_salary: true }).eq('id', args.employeeId);
+  const { data: employee, error: employeeError } = await supabase.from('employees')
+    .update({ has_fixed_salary: true })
+    .eq('id', args.employeeId)
+    .select()
+    .maybeSingle();
+  if (employeeError) throw employeeError;
   await createAuditLog({ actorPn, action: 'add_fixed_salary', entity: 'employees', entityId: args.employeeId, newValue: args });
+  return employee ? mapEmployeeRow(employee) : null;
 }
 
 function mapEp(r: Record<string, unknown>): EmploymentPeriod {
@@ -937,7 +1035,7 @@ export async function addEmploymentPeriod(args: {
   leaveDate?: string | null;
   leaveReason?: string;
   comment: string;
-}, actorPn: string): Promise<void> {
+}, actorPn: string): Promise<Employee | null> {
   const hireDate = args.hireDate?.trim();
   const comment = args.comment?.trim();
   if (!hireDate) throw new Error('მოსვლის თარიღი სავალდებულოა');
@@ -977,6 +1075,7 @@ export async function addEmploymentPeriod(args: {
 
   await updateEmployeePeriodCache(args.employeeId, hireDate, leaveDate);
   await createAuditLog({ actorPn, action: 'add_employment_period', entity: 'employees', entityId: args.employeeId, newValue: args });
+  return getEmployeeById(args.employeeId);
 }
 
 export async function updateEmploymentPeriod(id: string, patch: {
@@ -984,7 +1083,7 @@ export async function updateEmploymentPeriod(id: string, patch: {
   leaveDate?: string | null;
   leaveReason?: string;
   comment?: string;
-}, actorPn: string): Promise<void> {
+}, actorPn: string): Promise<Employee | null> {
   const { data: old, error: oldError } = await supabase
     .from('employee_employment_periods')
     .select('*')
@@ -1037,4 +1136,5 @@ export async function updateEmploymentPeriod(id: string, patch: {
     oldValue: old,
     newValue: patch,
   });
+  return getEmployeeById(employeeId);
 }
