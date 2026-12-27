@@ -164,6 +164,17 @@ export function SpecialistReport() {
   const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : '');
   const targetPn = isSpecialist ? pn : selectedPn;
   const [saving, setSaving] = useState(false);
+  const [colleagueVisits, setColleagueVisits] = useState<api.ColleagueVisit[]>([]);
+
+  // სპეციალისტი სხვის რეპორტს ვერ კითხულობს; ბაზა აძლევს მხოლოდ სახელს და რაოდენობას.
+  useEffect(() => {
+    if (!isSpecialist) return;
+    let alive = true;
+    api.getColleagueVisits(year, month)
+      .then(rows => { if (alive) setColleagueVisits(rows); })
+      .catch(() => { if (alive) setColleagueVisits([]); });
+    return () => { alive = false; };
+  }, [isSpecialist, year, month, reports]);
 
   const existing = reports.find(r => r.year === year && r.month === month && r.employeePn === targetPn);
   const [report, setReport] = useState<Report | null>(existing ?? null);
@@ -265,11 +276,17 @@ export function SpecialistReport() {
   const plan = plans.find(p => p.year === year && p.month === month && p.employeePn === targetPn);
   const otherReports = reports.filter(r => r.year === year && r.month === month && r.employeePn !== targetPn);
   const currentChildPns = new Set((report?.items.length ? report.items : plan?.items ?? []).map(i => i.childPn).filter(Boolean));
-  const otherReportRows = otherReports.flatMap(r =>
+  const otherReportRows: api.ColleagueVisit[] = isSpecialist ? colleagueVisits : otherReports.flatMap(r =>
     r.items
       .filter(i => currentChildPns.has(i.childPn))
-      .map(i => ({ report: r, item: i }))
+      .map(i => ({
+        employeeName: employees.find(e => e.personalNumber === r.employeePn)?.fullName ?? r.employeePn,
+        childPn: i.childPn, programCode: i.programCode, visits: i.visits,
+      }))
   );
+  // იგივე წესს ბაზაც ამოწმებს (save_report)
+  const isAdmin = user?.role === 'admin';
+  const canEditReport = isAdmin || (targetPn === pn && (!report || report.state === 'draft' || report.state === 'in_correction'));
 
   return (
     <div>
@@ -277,7 +294,7 @@ export function SpecialistReport() {
         <>
           <Button variant="secondary"><Download size={16} /> {t('download_template')}</Button>
           <Button variant="secondary"><Upload size={16} /> {t('upload_excel')}</Button>
-          <Button variant="secondary" onClick={copyFromPrev}><Copy size={16} /> {t('previous_month')}</Button>
+          <Button variant="secondary" onClick={copyFromPrev} disabled={!canEditReport}><Copy size={16} /> {t('previous_month')}</Button>
         </>
       } />
       <Card className="p-4 mb-4 flex items-center gap-3 flex-wrap">
@@ -288,7 +305,7 @@ export function SpecialistReport() {
             {employees.filter(e => e.role === 'specialist').map(e => <option key={e.id} value={e.personalNumber}>{e.fullName}</option>)}
           </Select>
         )}
-        {!report && targetPn && <Button onClick={createNew}><Plus size={16} /> {t('new_report')}</Button>}
+        {!report && targetPn && canEditReport && <Button onClick={createNew}><Plus size={16} /> {t('new_report')}</Button>}
         {report && <Badge tone={report.state === 'finalized' ? 'green' : report.state === 'in_correction' ? 'amber' : 'blue'}>{t(report.state)}</Badge>}
       </Card>
 
@@ -303,7 +320,8 @@ export function SpecialistReport() {
 
       {report ? (
         <Card>
-          <div className="p-4 flex justify-end"><Button onClick={addRow}><Plus size={16} /> {t('add')}</Button></div>
+          {canEditReport && <div className="p-4 flex justify-end"><Button onClick={addRow}><Plus size={16} /> {t('add')}</Button></div>}
+          <fieldset disabled={!canEditReport} className="min-w-0">
           <Table>
             <thead><tr>
               <Th>{t('child')}</Th><Th>{t('tariff')}</Th><Th>{t('program')}</Th><Th>{t('funder')}</Th><Th>{t('status')}</Th>
@@ -349,7 +367,8 @@ export function SpecialistReport() {
               })}
             </tbody>
           </Table>
-          <div className="p-4 border-t flex gap-2">
+          </fieldset>
+          <div className={canEditReport ? 'p-4 border-t flex gap-2' : 'hidden'}>
             <Button onClick={() => save('draft')} disabled={saving}>{saving ? 'იტვირთება...' : t('save')}</Button>
             <Button onClick={() => save('submitted')} disabled={saving}>{t('submit')}</Button>
           </div>
@@ -362,18 +381,14 @@ export function SpecialistReport() {
           <Table>
             <thead><tr><Th>{t('specialist')}</Th><Th>{t('child')}</Th><Th>{t('program')}</Th><Th>{t('visits')}</Th></tr></thead>
             <tbody>
-              {otherReportRows.map(({ report: r, item: i }) => {
-                const emp = employees.find(e => e.personalNumber === r.employeePn);
-                const child = children.find(c => c.personalNumber === i.childPn);
-                return (
-                  <tr key={i.id}>
-                    <Td>{emp?.fullName}</Td>
-                    <Td>{child?.fullName}</Td>
-                    <Td>{programName(i.programCode)}</Td>
-                    <Td>{i.visits}</Td>
-                  </tr>
-                );
-              })}
+              {otherReportRows.map((row, index) => (
+                <tr key={index}>
+                  <Td>{row.employeeName}</Td>
+                  <Td>{children.find(c => c.personalNumber === row.childPn)?.fullName ?? row.childPn}</Td>
+                  <Td>{programName(row.programCode)}</Td>
+                  <Td>{row.visits}</Td>
+                </tr>
+              ))}
             </tbody>
           </Table>
           <div className="text-xs text-slate-500 mt-2">{t('prices_not_displayed')}</div>

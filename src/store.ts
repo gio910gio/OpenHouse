@@ -2,15 +2,18 @@ import { create } from 'zustand';
 import type {
   Employee, Child, RefItem, Tariff, MonthlyPlan, Report, Deviation,
   PayrollEntry, MonthClosing, AuditEntry, Notification, DeviationKind,
-  EmployeeEmploymentPeriod,
+  EmployeeEmploymentPeriod, Role,
 } from './types';
-import { getEmployees, loadBasics as loadBasicsFromDb, loadWorkflowData } from './lib/api';
+import { getSessionProfile, loadBasics as loadBasicsFromDb, loadWorkflowData, signIn, signOut } from './lib/api';
+import type { SessionProfile } from './lib/api';
 import { isSupabaseConfigured } from './lib/supabase';
 
 interface State {
+  authStatus: 'checking' | 'signed_out' | 'must_change_password' | 'signed_in';
+  authMessage: string | null;
+  profile: SessionProfile | null;
   currentUserPn: string | null;
-  previewRole: 'specialist' | 'manager' | 'director' | 'administrator' | 'admin';
-  setPreviewRole: (r: State['previewRole']) => void;
+  previewRole: Role;
   basicsStatus: 'idle' | 'loading' | 'ready' | 'error';
   basicsError: string | null;
   employees: Employee[];
@@ -32,9 +35,9 @@ interface State {
   loadBasics: () => Promise<void>;
   closeEmploymentPeriod: (employeeId: string, endDate: string, byPn: string, reason?: string) => void;
   openEmploymentPeriod: (employeeId: string, startDate: string) => void;
-  login: (pn: string) => boolean;
-  logout: () => void;
-  setAs: (pn: string) => void;
+  refreshSession: () => Promise<void>;
+  login: (pn: string, password: string) => Promise<void>;
+  logout: (message?: string) => Promise<void>;
 
   addAudit: (a: Omit<AuditEntry, 'id' | 'createdAt'>) => void;
   addNotification: (n: Omit<Notification, 'id' | 'createdAt' | 'read'>) => void;
@@ -77,11 +80,12 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
-export const useStore = create<State>((set, get) => ({
+// გასვლისას მეხსიერებიდან ყველაფერი იშლება.
+const emptyData = {
+  profile: null,
   currentUserPn: null,
-  previewRole: 'admin',
-  setPreviewRole: (r) => set({ previewRole: r }),
-  basicsStatus: 'idle',
+  previewRole: 'specialist' as Role,
+  basicsStatus: 'idle' as const,
   basicsError: null,
   employees: [],
   children: [],
@@ -98,6 +102,12 @@ export const useStore = create<State>((set, get) => ({
   audit: [],
   notifications: [],
   employmentPeriods: [],
+};
+
+export const useStore = create<State>((set, get) => ({
+  authStatus: 'checking',
+  authMessage: null,
+  ...emptyData,
 
   // Closes the current open period (endDate=null) for the given employee.
   // If no open period exists, this is a no-op — we never create a new employee.
@@ -131,48 +141,58 @@ export const useStore = create<State>((set, get) => ({
       });
       return;
     }
+    const pn = get().currentUserPn;
+    const stillMe = () => get().currentUserPn === pn;
     try {
-      const employees = await getEmployees();
-      set({
-        employees,
-        basicsStatus: 'ready',
-      });
-
-      loadBasicsFromDb().then(data => set({
-        employees: data.employees,
-        children: data.children,
-        programs: data.programs,
-        funders: data.funders,
-        statuses: data.statuses,
-        visitTimes: data.visitTimes,
-        tariffs: data.tariffs,
-      })).catch(err => set({ basicsError: formatError(err) }));
-
-      loadWorkflowData().then(data => set({
-        plans: data.plans,
-        reports: data.reports,
-      })).catch(err => set({ basicsError: formatError(err) }));
+      const data = await loadBasicsFromDb(get().previewRole);
+      if (!stillMe()) return;
+      set({ ...data, basicsStatus: 'ready' });
+      const workflow = await loadWorkflowData();
+      if (stillMe()) set({ plans: workflow.plans, reports: workflow.reports });
     } catch (err) {
-      set({ basicsStatus: 'error', basicsError: formatError(err) });
+      if (stillMe()) set({ basicsStatus: 'error', basicsError: formatError(err) });
     }
   },
 
-  login: (pn) => {
-    const cleanPn = pn.trim();
-    const emp = get().employees.find(e =>
-      e.personalNumber === cleanPn &&
-      e.active &&
-      !e.manualDisabled &&
-      !e.autoDisabled
-    );
-    if (!emp) return false;
-    set({ currentUserPn: cleanPn, previewRole: emp.role });
-    return true;
+  // ვინ არის შესული — ამას ყოველთვის ბაზა ადგენს.
+  refreshSession: async () => {
+    if (!isSupabaseConfigured) {
+      set({ authStatus: 'signed_out', authMessage: 'Supabase is not configured.' });
+      return;
+    }
+    let profile: SessionProfile | null;
+    try {
+      profile = await getSessionProfile();
+    } catch (err) {
+      // დროებითი შეცდომა (მაგ. ინტერნეტი) უკვე შესულს არ აგდებს
+      if (get().authStatus === 'checking') set({ authStatus: 'signed_out', authMessage: formatError(err) });
+      return;
+    }
+    if (!profile || !profile.accessOk) {
+      const wasSignedIn = get().authStatus === 'signed_in' || get().authStatus === 'must_change_password';
+      await get().logout(wasSignedIn || profile ? 'სესია დასრულდა ან წვდომა გაითიშა. შედით თავიდან.' : undefined);
+      return;
+    }
+    if (profile.mustChangePassword) {
+      set({ ...emptyData, profile, authStatus: 'must_change_password', authMessage: null });
+      return;
+    }
+    const sameUser = get().authStatus === 'signed_in' && get().currentUserPn === profile.personalNumber && get().previewRole === profile.role;
+    if (sameUser) return;
+    set({
+      ...emptyData, profile, currentUserPn: profile.personalNumber, previewRole: profile.role,
+      authStatus: 'signed_in', authMessage: null,
+    });
+    await get().loadBasics();
   },
-  logout: () => set({ currentUserPn: null }),
-  setAs: (pn) => {
-    const emp = get().employees.find(e => e.personalNumber === pn);
-    set({ currentUserPn: pn, previewRole: (emp?.role ?? get().previewRole) });
+
+  login: async (pn, password) => {
+    await signIn(pn.trim(), password);
+    await get().refreshSession();
+  },
+  logout: async (message) => {
+    set({ ...emptyData, authStatus: 'signed_out', authMessage: message ?? null });
+    if (isSupabaseConfigured) await signOut().catch(() => undefined);
   },
 
   addAudit: (a) => set(s => ({

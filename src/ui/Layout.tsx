@@ -172,8 +172,8 @@ export function Layout({
 }) {
   const t = useT();
   const { lang, setLang } = useLang();
-  const { currentUserPn, employees, logout, notifications, markNotificationRead, setAs, previewRole } = useStore();
-  const user = employees.find(employee => employee.personalNumber === currentUserPn) ?? employees[0];
+  const { currentUserPn, employees, logout, notifications, markNotificationRead, previewRole } = useStore();
+  const user = employees.find(employee => employee.personalNumber === currentUserPn);
   const effectiveRole: Role = previewRole;
   const visibleGroups = GROUPS
     .map(group => ({ ...group, items: group.items.filter(item => item.roles.includes(effectiveRole)) }))
@@ -294,7 +294,7 @@ export function Layout({
         <div className="px-6 py-6">
           <button
             type="button"
-            onClick={logout}
+            onClick={() => logout()}
             className="flex h-12 w-full items-center gap-3 rounded-xl px-4 text-sm font-semibold text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
           >
             <LogOut size={20} />
@@ -377,15 +377,6 @@ export function Layout({
                 </div>
                 <div className="space-y-3 p-4">
                   <select
-                    value={currentUserPn ?? ''}
-                    onChange={(event) => setAs(event.target.value)}
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-                  >
-                    {employees.map(employee => (
-                      <option key={employee.id} value={employee.personalNumber}>{employee.fullName} - {roleLabels[employee.role]}</option>
-                    ))}
-                  </select>
-                  <select
                     value={lang}
                     onChange={(event) => setLang(event.target.value as Lang)}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
@@ -393,7 +384,7 @@ export function Layout({
                     <option value="ka">ქართული</option>
                     <option value="en">English</option>
                   </select>
-                  <button type="button" onClick={logout} className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-600 transition hover:bg-red-50">
+                  <button type="button" onClick={() => logout()} className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-600 transition hover:bg-red-50">
                     <LogOut size={16} /> {t('logout') === 'logout' ? 'გასვლა' : t('logout')}
                   </button>
                 </div>

@@ -1,0 +1,16 @@
+project_id = "openhouse"
+
+# ფუნქციები შემომსვლელს თვითონ ამოწმებენ (ბაზის session_profile-ით),
+# ამიტომ gateway-ის JWT შემოწმება გამორთულია.
+[functions.login]
+verify_jwt = false
+
+[functions.admin-users]
+verify_jwt = false
+
+[functions.civil-registry-person-lookup]
+verify_jwt = false
+
+[auth]
+enable_signup = false
+minimum_password_length = 6

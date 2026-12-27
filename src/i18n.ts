@@ -129,11 +129,8 @@ export const translations: Record<string, Record<Lang, string>> = {
   programs_tab: { ka: 'პროგრამები', en: 'Programs' },
   funders_tab: { ka: 'დამფინანსებლები', en: 'Funders' },
   statuses_tab: { ka: 'სტატუსები', en: 'Statuses' },
-  password_todo: { ka: 'TODO: პაროლის აღდგენის ფლოუ დროებითი პაროლით და სესიის ტაიმაუთით', en: 'TODO: Password reset flow with temporary password and session timeout' },
   required: { ka: 'სავალდებულო', en: 'Required' },
-  user_not_found: { ka: 'მომხმარებელი ვერ მოიძებნა', en: 'User not found' },
   pn_placeholder: { ka: '11 ციფრი', en: '11 digits' },
-  demo_accounts: { ka: 'სადემო ანგარიშები (ნებისმიერი პაროლი):', en: 'Demo accounts (any password):' },
 };
 
 export function t(key: string, lang: Lang): string {

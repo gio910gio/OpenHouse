@@ -1,21 +1,10 @@
+import { getCaller, json, preflight, readBody } from '../_shared/http.ts';
+
 type JsonRecord = Record<string, unknown>;
 
 const EAPI_AUTH_URL = 'https://eapi.rs.ge/Users/Authenticate';
 const EAPI_PERSON_URL = 'https://eapi.rs.ge/Employees/GetEmployeeInfoFromPublic';
 const REQUEST_TIMEOUT_MS = 10_000;
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function json(body: JsonRecord, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
-  });
-}
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -81,17 +70,17 @@ async function getPersonFullName(token: string, personalNumber: string): Promise
 }
 
 Deno.serve(async (request: Request) => {
-  if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
-  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+  const early = preflight(request);
+  if (early) return early;
 
-  let body: JsonRecord;
-  try {
-    const parsed: unknown = await request.json();
-    body = isRecord(parsed) ? parsed : {};
-  } catch {
-    return json({ error: 'Invalid JSON body' }, 400);
+  // სხვისი მონაცემების ძებნა მხოლოდ შემოსულ თანამშრომელს შეუძლია, რომელიც ბარათებს ქმნის
+  const caller = await getCaller(request);
+  if (!caller || caller.profile.mustChangePassword ||
+      !['manager', 'director', 'administrator', 'admin'].includes(caller.profile.role)) {
+    return json({ error: 'უფლება არ გაქვთ' }, 403);
   }
 
+  const body = await readBody(request);
   const personalNumber = typeof body.personalNumber === 'string' ? body.personalNumber.trim() : '';
   if (!/^\d{11}$/.test(personalNumber)) {
     return json({ error: 'პ/ნ უნდა იყოს 11 ციფრი' }, 400);

@@ -7,8 +7,8 @@ export function Login({ onBackToHome }: { onBackToHome?: () => void }) {
   const t = useT();
   const { lang, setLang } = useLang();
   const login = useStore(s => s.login);
-  const basicsStatus = useStore(s => s.basicsStatus);
-  const basicsError = useStore(s => s.basicsError);
+  const authMessage = useStore(s => s.authMessage);
+  const [busy, setBusy] = useState(false);
   const [pn, setPn] = useState('');
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
@@ -17,18 +17,19 @@ export function Login({ onBackToHome }: { onBackToHome?: () => void }) {
     setPn(value.replace(/\D/g, '').slice(0, 11));
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (basicsStatus === 'loading' || basicsStatus === 'idle') {
-      setErr('მონაცემები ჯერ იტვირთება, სცადეთ რამდენიმე წამში.');
-      return;
-    }
-    if (basicsStatus === 'error') {
-      setErr(basicsError || 'მონაცემების ჩატვირთვა ვერ მოხერხდა.');
-      return;
-    }
     if (!pw) { setErr(t('required')); return; }
-    if (!login(pn)) setErr(t('user_not_found'));
+    setErr('');
+    setBusy(true);
+    try {
+      await login(pn, pw);
+    } catch (error) {
+      setPw('');
+      setErr(error instanceof Error ? error.message : 'შესვლა ვერ მოხერხდა');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -55,17 +56,19 @@ export function Login({ onBackToHome }: { onBackToHome?: () => void }) {
                 onChange={e => handlePnChange(e.target.value)}
                 className="w-full"
                 placeholder={t('pn_placeholder')}
+                autoComplete="username"
+                aria-label={t('personal_number')}
                 maxLength={11}
                 inputMode="numeric"
               />
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">{t('password')}</label>
-              <Input type="password" value={pw} onChange={e => setPw(e.target.value)} className="w-full" />
+              <Input type="password" autoComplete="current-password" aria-label={t('password')} value={pw} onChange={e => setPw(e.target.value)} className="w-full" />
             </div>
-            {err && <div className="text-sm text-red-600">{err}</div>}
-            <Button type="submit" className="w-full justify-center" disabled={basicsStatus === 'loading' || basicsStatus === 'idle'}>
-              {basicsStatus === 'loading' || basicsStatus === 'idle' ? 'იტვირთება...' : t('sign_in')}
+            {(err || authMessage) && <div role="alert" className="text-sm text-red-600">{err || authMessage}</div>}
+            <Button type="submit" className="w-full justify-center" disabled={busy}>
+              {busy ? 'მოწმდება...' : t('sign_in')}
             </Button>
           </form>
         </div>

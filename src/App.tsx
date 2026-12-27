@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { LangContext, Lang } from './i18n';
 import { useStore } from './store';
 import { Login } from './screens/Login';
+import { FirstLogin } from './screens/FirstLogin';
 import { Landing } from './screens/Landing';
 import { ParentLogin } from './screens/ParentLogin';
 import { ParentDashboard } from './screens/ParentDashboard';
@@ -31,16 +32,27 @@ function App() {
   const [view, setView] = useState<PublicView>(
     typeof window !== 'undefined' ? pathToView(window.location.pathname) : 'landing'
   );
+  const authStatus = useStore(s => s.authStatus);
   const currentUserPn = useStore(s => s.currentUserPn);
+  const refreshSession = useStore(s => s.refreshSession);
   const basicsStatus = useStore(s => s.basicsStatus);
   const basicsError = useStore(s => s.basicsError);
   const loadBasics = useStore(s => s.loadBasics);
 
+  // სესია მოწმდება გახსნისას, ფანჯარაში დაბრუნებისას და ყოველ 2 წუთში.
   useEffect(() => {
-    if (basicsStatus === 'idle') {
-      loadBasics();
-    }
-  }, [basicsStatus, loadBasics]);
+    refreshSession();
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshSession(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(onVisible, 120_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+    };
+  }, [refreshSession]);
+
+  // სხვა მომხმარებლის შესვლისას წინა მომხმარებლის გვერდი აღარ რჩება.
+  useEffect(() => { setNav('dashboard'); }, [currentUserPn]);
 
   const navigate = (path: string) => {
     if (typeof window !== 'undefined' && window.location.pathname !== path) {
@@ -105,7 +117,9 @@ function App() {
   );
 
   const gate = () => {
-    if (currentUserPn) {
+    if (authStatus === 'checking') return loadingSplash;
+    if (authStatus === 'must_change_password') return <FirstLogin />;
+    if (authStatus === 'signed_in') {
       if (basicsStatus === 'loading' || basicsStatus === 'idle') return loadingSplash;
       if (basicsStatus === 'error') return errorSplash;
       return <Layout current={nav} onNavigate={setNav}>{content}</Layout>;

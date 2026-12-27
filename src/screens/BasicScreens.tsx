@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, Mail, MessageSquare, RefreshCw, Loader2 } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, KeyRound, RefreshCw, Loader2 } from 'lucide-react';
 import * as api from '../lib/api';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { DatePicker, formatDateKa } from '../ui/DatePicker';
@@ -16,6 +16,7 @@ function effectiveName(e: { firstName?: string; lastName?: string; fullName?: st
   if (e.firstName || e.lastName) return { first: e.firstName ?? '', last: e.lastName ?? '' };
   return api.splitFullName(e.fullName ?? '');
 }
+import { PasswordForm } from './PasswordForm';
 
 type Toast = { kind: 'ok' | 'err'; text: string } | null;
 
@@ -87,6 +88,7 @@ export function Employees() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [codeTarget, setCodeTarget] = useState<Employee | null>(null);
+  const [issuedPassword, setIssuedPassword] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
 
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
@@ -168,18 +170,17 @@ export function Employees() {
     } finally { setBusyId(null); }
   };
 
-  const sendOneTimeCode = async (channel: api.OneTimeCodeChannel) => {
+  const issuePassword = async () => {
     if (!codeTarget) return;
     setBusyId(codeTarget.id);
     try {
-      await api.resendTempPassword(codeTarget.id, actor.pn, channel);
-      const label = channel === 'email' ? 'ელფოსტაზე' : channel === 'sms' ? 'SMS-ით' : 'ელფოსტაზე და SMS-ით';
-      notify('ok', `ერთჯერადი კოდი გაიგზავნა ${label}`);
-      setCodeTarget(null);
+      setIssuedPassword(await api.issueTemporaryPassword(codeTarget.id));
+      upsertEmployee({ ...codeTarget, mustChangePassword: true });
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'შეცდომა');
     } finally { setBusyId(null); }
   };
+  const closePasswordModal = () => { setCodeTarget(null); setIssuedPassword(null); };
 
   const sortIcon = (key: typeof sortBy) => sortBy !== key ? null : (sortDir === 'asc' ? <ChevronUp size={12} className="inline ml-1" /> : <ChevronDown size={12} className="inline ml-1" />);
 
@@ -302,7 +303,7 @@ export function Employees() {
                           onClick={() => setCodeTarget(e)}
                           className="p-1.5 rounded hover:bg-slate-100 text-slate-700 disabled:opacity-50"
                         >
-                          <Mail size={14} />
+                          <KeyRound size={14} />
                         </button>
                       </div>
                     </Td>
@@ -333,25 +334,24 @@ export function Employees() {
       </Card>
 
       {codeTarget && (
-        <Modal title="ერთჯერადი კოდის გაგზავნა" onClose={() => setCodeTarget(null)}>
-          <div className="space-y-4">
-            <div className="text-sm text-slate-700">
-              აირჩიეთ როგორ გაეგზავნოს კოდი: <span className="font-medium">{codeTarget.firstName || effectiveName(codeTarget).first} {codeTarget.lastName || effectiveName(codeTarget).last}</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <Button variant="secondary" onClick={() => sendOneTimeCode('email')} disabled={busyId === codeTarget.id || !codeTarget.email}>
-                <Mail size={14} /> ელფოსტა
-              </Button>
-              <Button variant="secondary" onClick={() => sendOneTimeCode('sms')} disabled={busyId === codeTarget.id || !codeTarget.phone}>
-                <MessageSquare size={14} /> SMS
-              </Button>
-              <Button onClick={() => sendOneTimeCode('both')} disabled={busyId === codeTarget.id || !codeTarget.email || !codeTarget.phone}>
-                <Mail size={14} /> ორივე
-              </Button>
-            </div>
-            <div className="text-xs text-slate-500">
-              ელფოსტა: {codeTarget.email || 'არ არის მითითებული'} · ტელეფონი: {codeTarget.phone || 'არ არის მითითებული'}
-            </div>
+        <Modal title="დროებითი პაროლი" onClose={closePasswordModal}>
+          <div className="space-y-4 text-sm text-slate-700">
+            <div className="font-medium">{codeTarget.fullName} · {codeTarget.personalNumber}</div>
+            {issuedPassword ? (
+              <>
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-center font-mono text-lg tracking-wider select-all">{issuedPassword}</div>
+                <p>გადაეცით თანამშრომელს პირადად. ფანჯრის დახურვის შემდეგ ამ პაროლს ვეღარ ნახავთ. პირველი შესვლისას თანამშრომელი საკუთარს დააყენებს.</p>
+                <div className="flex justify-end"><Button onClick={closePasswordModal}>დახურვა</Button></div>
+              </>
+            ) : (
+              <>
+                <p>შეიქმნება ახალი დროებითი პაროლი. ძველი პაროლი მაშინვე გაუქმდება.</p>
+                <div className="flex justify-end gap-2">
+                  <Button variant="secondary" onClick={closePasswordModal}>გაუქმება</Button>
+                  <Button onClick={issuePassword} disabled={busyId === codeTarget.id}>{busyId === codeTarget.id ? 'იქმნება...' : 'პაროლის შექმნა'}</Button>
+                </div>
+              </>
+            )}
           </div>
         </Modal>
       )}
@@ -1427,7 +1427,7 @@ export function Tariffs() {
   });
   const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
-  const canManage = api.canManageReference(actor.role);
+  const canManage = api.canManageTariffs(actor.role);
   const programName = (code: string) => programs.find(p => p.code === code)?.name ?? code;
   const funderName = (code: string) => funders.find(p => p.code === code)?.name ?? code;
   const statusName = (code: string) => statuses.find(p => p.code === code)?.name ?? code;
@@ -1660,7 +1660,7 @@ export function Tariffs() {
             )}
             <div className="flex gap-2 pt-2">
               <Button onClick={save} disabled={busy}>{busy ? 'იტვირთება...' : t('save')}</Button>
-              {!editing._new && api.canDelete(actor.role) && (
+              {!editing._new && canManage && (
                 <Button variant="secondary" onClick={remove} disabled={busy}><Trash2 size={14} /> წაშლა</Button>
               )}
               <Button variant="secondary" onClick={() => setEditing(null)}>{t('close')}</Button>
@@ -1677,7 +1677,8 @@ export function Settings() {
   const t = useT();
   const { lang, setLang } = useLang();
   const { currentUserPn, employees } = useStore();
-  const user = employees.find(e => e.personalNumber === currentUserPn)!;
+  const user = employees.find(e => e.personalNumber === currentUserPn);
+  if (!user) return null;
   return (
     <div>
       <PageHeader title={t('settings')} />
@@ -1696,7 +1697,7 @@ export function Settings() {
           </Select>
         </Field>
         <Field label={t('password')}>
-          <div className="text-xs text-slate-500">{t('password_todo')}</div>
+          <PasswordForm requireCurrent />
         </Field>
       </Card>
     </div>

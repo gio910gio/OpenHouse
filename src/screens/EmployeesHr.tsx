@@ -806,7 +806,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
 
   const acct = (emp.accountStatus ?? (emp.active ? 'active' : 'inactive')) as AcctStatus;
   const empEff = effectiveName(emp);
-  const canEditThis = canEdit(actor.role) || (actor.role === 'specialist' && actor.pn === emp.personalNumber);
+  const canEditThis = canEdit(actor.role);
   const hasOpenPeriod = periods.some(p => p.leaveDate === null);
 
   const savePatch = async (patch: Parameters<typeof api.updateEmployeeHr>[1]) => {
@@ -1038,23 +1038,23 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
             <div className="text-sm font-medium text-slate-700">კომპენსაციის ტიპი</div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={profileDraft.hasFixedSalary}
-                disabled={!canEdit(actor.role)}
+                disabled={!canSetFixedSalary(actor.role)}
                 onChange={e => setProfileDraft(prev => ({ ...prev, hasFixedSalary: e.target.checked }))} />
               ფიქსირებული ხელფასი
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={profileDraft.hasPerVisit}
-                disabled={!canEdit(actor.role)}
+                disabled={!canSetFixedSalary(actor.role)}
                 onChange={e => setProfileDraft(prev => ({ ...prev, hasPerVisit: e.target.checked }))} />
               ვიზიტზე დაფუძნებული
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={profileDraft.hasBonus}
-                disabled={!canEdit(actor.role)}
+                disabled={!canSetFixedSalary(actor.role)}
                 onChange={e => setProfileDraft(prev => ({ ...prev, hasBonus: e.target.checked }))} />
               ბონუსი
             </label>
-            {canEdit(actor.role) && (
+            {canSetFixedSalary(actor.role) && (
               <div className="flex justify-end pt-2">
                 <Button onClick={() => saveProfile()}>შენახვა</Button>
               </div>

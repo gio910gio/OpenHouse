@@ -8,6 +8,71 @@ export function splitFullName(fullName: string): { first: string; last: string }
   return { first: parts[0], last: parts.slice(1).join(' ') };
 }
 
+// ---------- auth ----------
+
+export type SessionProfile = {
+  id: string;
+  personalNumber: string;
+  fullName: string;
+  role: Role;
+  accessOk: boolean;
+  mustChangePassword: boolean;
+};
+
+/** Edge function-ის გამოძახება; შეცდომისას ისვრის სერვერის ქართულ ტექსტს. */
+async function callFunction<T>(name: string, body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke<T & { error?: string }>(name, { body });
+  if (error) {
+    const response = (error as { context?: unknown }).context;
+    const payload = response instanceof Response ? await response.json().catch(() => null) : null;
+    throw new Error(payload?.error ?? 'სერვერთან დაკავშირება ვერ მოხერხდა');
+  }
+  if (!data) throw new Error('სერვერმა პასუხი არ დააბრუნა');
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+export async function signIn(personalNumber: string, password: string): Promise<void> {
+  const tokens = await callFunction<{ accessToken: string; refreshToken: string }>('login', { personalNumber, password });
+  const { error } = await supabase.auth.setSession({
+    access_token: tokens.accessToken,
+    refresh_token: tokens.refreshToken,
+  });
+  if (error) throw new Error('შესვლა ვერ მოხერხდა');
+}
+
+export async function signOut(): Promise<void> {
+  await supabase.auth.signOut({ scope: 'local' });
+}
+
+/** null — შესული არ არის ან სესია გაუქმდა. */
+export async function getSessionProfile(): Promise<SessionProfile | null> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return null;
+  const { data, error } = await supabase.rpc('session_profile');
+  if (error) throw error;
+  return (data as SessionProfile | null) ?? null;
+}
+
+/** პაროლის შეცვლა ძველ სესიას აუქმებს, ამიტომ მაშინვე ახლით შევდივართ. */
+export async function changeOwnPassword(personalNumber: string, password: string, currentPassword?: string): Promise<void> {
+  await callFunction('admin-users', { action: 'set_password', password, currentPassword });
+  await signIn(personalNumber, password);
+}
+
+export async function issueTemporaryPassword(employeeId: string): Promise<string> {
+  const data = await callFunction<{ temporaryPassword: string }>('admin-users', { action: 'issue_password', employeeId });
+  return data.temporaryPassword;
+}
+
+export function passwordProblem(password: string): string | null {
+  if (password.length < 6) return 'პაროლი უნდა იყოს მინიმუმ 6 სიმბოლო';
+  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    return 'პაროლში უნდა იყოს დიდი და პატარა ლათინური ასო, ციფრი და სპეციალური სიმბოლო';
+  }
+  return null;
+}
+
 export type PersonLookupResult = {
   found: boolean;
   firstName: string;
@@ -18,12 +83,7 @@ export async function lookupPersonByPersonalNumber(personalNumber: string): Prom
   const pn = personalNumber.trim();
   if (!/^\d{11}$/.test(pn)) throw new Error('პ/ნ უნდა იყოს 11 ციფრი');
 
-  const { data, error } = await supabase.functions.invoke<PersonLookupResult & { error?: string }>('civil-registry-person-lookup', {
-    body: { personalNumber: pn },
-  });
-  if (error) throw new Error('RS.GE რეესტრთან დაკავშირება ვერ მოხერხდა');
-  if (!data) throw new Error('RS.GE რეესტრის პასუხი ვერ დამუშავდა');
-  if (data.error) throw new Error(data.error);
+  const data = await callFunction<PersonLookupResult>('civil-registry-person-lookup', { personalNumber: pn });
 
   return {
     found: !!data.found,
@@ -248,6 +308,26 @@ export async function getChildren(): Promise<Child[]> {
   return (data ?? []).map(mapChild);
 }
 
+/** სპეციალისტისთვის: ყველა ბავშვის მხოლოდ პ/ნ და სახელი, საკონტაქტო მონაცემების გარეშე. */
+export async function getChildrenBrief(): Promise<Child[]> {
+  const { data, error } = await supabase.rpc('children_brief');
+  if (error) throw error;
+  return ((data ?? []) as Record<string, unknown>[]).map(mapChild);
+}
+
+export type ColleagueVisit = { employeeName: string; childPn: string; programCode: string; visits: number };
+
+export async function getColleagueVisits(year: number, month: number): Promise<ColleagueVisit[]> {
+  const { data, error } = await supabase.rpc('colleague_visits', { p_year: year, p_month: month });
+  if (error) throw error;
+  return ((data ?? []) as Record<string, unknown>[]).map(r => ({
+    employeeName: r.employee_name as string,
+    childPn: r.child_pn as string,
+    programCode: r.program_code as string,
+    visits: Number(r.visits ?? 0),
+  }));
+}
+
 export async function getPrograms(): Promise<RefItem[]> {
   const { data, error } = await supabase.from('programs').select('*').order('created_at');
   if (error) throw error;
@@ -337,20 +417,9 @@ export async function loadWorkflowData() {
 }
 
 export async function saveReport(r: Report): Promise<Report> {
-  const { data: reportRow, error: reportError } = await supabase.from('reports').upsert({
-    year: r.year,
-    month: r.month,
-    employee_pn: r.employeePn,
-    state: r.state,
-  }, { onConflict: 'year,month,employee_pn' }).select().maybeSingle();
-  if (reportError) throw reportError;
-  if (!reportRow) throw new Error('რეპორტი ვერ შეინახა');
-
-  const reportId = reportRow.id as string;
   const items = r.items
     .filter(item => item.childPn && item.programCode && item.funderCode && item.statusCode)
     .map(item => ({
-      report_id: reportId,
       child_pn: item.childPn,
       tariff_id: item.tariffId || null,
       program_code: item.programCode,
@@ -363,25 +432,24 @@ export async function saveReport(r: Report): Promise<Report> {
       correction_mode: item.correctionMode,
     }));
 
-  const { error: deleteError } = await supabase.from('report_items').delete().eq('report_id', reportId);
-  if (deleteError) throw deleteError;
+  // ერთ ტრანზაქციაში ინახება; ტარიფის ფასს ბაზა ადგენს
+  const { data: reportId, error } = await supabase.rpc('save_report', {
+    p_year: r.year, p_month: r.month, p_employee_pn: r.employeePn, p_state: r.state, p_items: items,
+  });
+  if (error) throw new Error(error.message);
 
-  if (items.length > 0) {
-    const { error: insertError } = await supabase.from('report_items').insert(items);
-    if (insertError) {
-      const fallbackItems = items.map(({ tariff_id: _tariffId, visit_time: _visitTime, ...item }) => item);
-      const { error: fallbackError } = await supabase.from('report_items').insert(fallbackItems);
-      if (fallbackError) throw insertError;
-    }
-  }
-
-  const savedItems = items.map((item, index) => mapReportItem({ ...item, id: `${reportId}-${index + 1}` }));
-  return mapReport(reportRow, savedItems);
+  const [{ data: reportRow, error: reportError }, { data: itemRows, error: itemsError }] = await Promise.all([
+    supabase.from('reports').select('*').eq('id', reportId as string).single(),
+    supabase.from('report_items').select('*').eq('report_id', reportId as string).order('created_at'),
+  ]);
+  if (reportError) throw new Error(reportError.message);
+  if (itemsError) throw new Error(itemsError.message);
+  return mapReport(reportRow, (itemRows ?? []).map(mapReportItem));
 }
 
-export async function loadBasics() {
+export async function loadBasics(role: Role) {
   const [employees, children, programs, funders, statuses, visitTimes, tariffs] = await Promise.all([
-    getEmployees(), getChildren(), getPrograms(), getFunders(), getStatuses(), getVisitTimes(), getTariffs(),
+    getEmployees(), role === 'specialist' ? getChildrenBrief() : getChildren(), getPrograms(), getFunders(), getStatuses(), getVisitTimes(), getTariffs(),
   ]);
   return { employees, children, programs, funders, statuses, visitTimes, tariffs };
 }
@@ -443,6 +511,11 @@ export function canManageReference(role: Role): boolean {
   return role === 'manager' || role === 'director' || role === 'admin';
 }
 
+/** ტარიფს დადასტურების ეტაპი ჯერ არ აქვს, ამიტომ ცვლის მხოლოდ დირექტორი და ადმინი. */
+export function canManageTariffs(role: Role): boolean {
+  return role === 'director' || role === 'admin';
+}
+
 export function canDelete(role: Role): boolean {
   return role === 'manager' || role === 'director' || role === 'admin';
 }
@@ -493,7 +566,6 @@ export async function createEmployee(e: Employee, actorPn: string): Promise<Empl
     auto_disabled: false,
     role: e.role,
     active: (e.status ?? 'active') === 'active',
-    must_change_password: true,
     manager_id,
     hire_date: e.hireDate ?? null,
     leave_date: e.leaveDate ?? null,
@@ -534,22 +606,9 @@ export async function updateEmployee(e: Employee, actorPn: string): Promise<Empl
     status,
     role: e.role,
     active: status === 'active',
-    must_change_password: e.mustChangePassword,
     manager_id,
   }).eq('id', e.id).select().maybeSingle();
   if (error) throw error;
-  const oldPn = old.personal_number as string;
-  if (oldPn && oldPn !== e.personalNumber) {
-    const pnUpdates = await Promise.all([
-      supabase.from('tariffs').update({ personal_number: e.personalNumber }).eq('personal_number', oldPn),
-      supabase.from('monthly_plans').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
-      supabase.from('reports').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
-      supabase.from('payroll_entries').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
-      supabase.from('deviations').update({ employee_pn: e.personalNumber }).eq('employee_pn', oldPn),
-    ]);
-    const pnUpdateError = pnUpdates.find(result => result.error)?.error;
-    if (pnUpdateError) throw pnUpdateError;
-  }
   await createAuditLog({ actorPn, action: 'update', entity: 'employees', entityId: e.id, oldValue: old, newValue: e });
   return data ? mapEmployeeRow(data) : null;
 }
@@ -573,22 +632,6 @@ export async function updateEmployeeAccess(id: string, manualDisabled: boolean, 
     newValue: { manualDisabled },
   });
   return data ? mapEmployeeRow(data) : null;
-}
-
-export type OneTimeCodeChannel = 'email' | 'sms' | 'both';
-
-export async function resendTempPassword(id: string, actorPn: string, channel: OneTimeCodeChannel = 'email') {
-  // TODO: integrate with real email/SMS delivery. For now this marks that a
-  // fresh one-time login secret must be issued by the auth delivery layer.
-  const { error } = await supabase.from('employees').update({ must_change_password: true }).eq('id', id);
-  if (error) throw error;
-  await createAuditLog({
-    actorPn,
-    action: 'send_one_time_code',
-    entity: 'employees',
-    entityId: id,
-    newValue: { channel },
-  });
 }
 
 const EMPLOYEE_REFERENCE_ERROR = 'წაშლა შეუძლებელია — არსებობს დაკავშირებული ჩანაწერები';
