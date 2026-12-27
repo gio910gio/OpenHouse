@@ -5,6 +5,7 @@ import { Card, PageHeader, Button, Select, Badge, Table, Th, Td, Empty, Input } 
 import { Field, Modal } from './BasicScreens';
 import type { Deviation, DeviationKind } from '../types';
 import { Play, CheckCircle2, XCircle, Lock, Plus, FileDown } from 'lucide-react';
+import { YEARS } from '../lib/months';
 
 const KIND_LABEL: Record<DeviationKind, string> = {
   visits_gt_plan: 'deviation_visits_gt',
@@ -22,21 +23,23 @@ export function Comparison() {
   const [resolve, setResolve] = useState<{ dev: Deviation; action: 'approved' | 'rejected' } | null>(null);
   const [note, setNote] = useState('');
 
+  const [runError, setRunError] = useState('');
   const list = deviations.filter(d => d.year === year && d.month === month);
 
   return (
     <div>
       <PageHeader title={t('comparison')} actions={
-        <Button onClick={() => runComparison(year, month)}><Play size={16} /> {t('run_comparison')}</Button>
+        <Button onClick={() => { setRunError(''); runComparison(year, month).catch(() => setRunError('გეგმა ბაზიდან ვერ ჩაიტვირთა, სცადეთ თავიდან')); }}><Play size={16} /> {t('run_comparison')}</Button>
       } />
       <Card className="p-4 mb-4 flex gap-2">
         <Select value={year} onChange={e => setYear(+e.target.value)}>
-          {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
+          {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
         </Select>
         <Select value={month} onChange={e => setMonth(+e.target.value)}>
           {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}
         </Select>
       </Card>
+      {runError && <Card className="p-4 mb-4 border-red-200 bg-red-50 text-sm text-red-800">{runError}</Card>}
       <Card>
         {list.length === 0 ? <Empty text={t('no_data')} /> : (
           <Table>
@@ -167,7 +170,7 @@ export function MonthClosing() {
       <Card className="p-6 max-w-2xl">
         <div className="flex gap-2 mb-4">
           <Select value={year} onChange={e => setYear(+e.target.value)}>
-            {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
+            {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
           </Select>
           <Select value={month} onChange={e => setMonth(+e.target.value)}>
             {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}
@@ -227,7 +230,7 @@ export function MonthlyReport() {
       } />
       <Card className="p-4 mb-4 flex gap-2 flex-wrap">
         <Select value={year} onChange={e => setYear(+e.target.value)}>
-          {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
+          {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
         </Select>
         <Select value={month} onChange={e => setMonth(+e.target.value)}>
           {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}
@@ -287,7 +290,7 @@ export function Payroll() {
       } />
       <Card className="p-4 mb-4 flex gap-2">
         <Select value={year} onChange={e => setYear(+e.target.value)}>
-          {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
+          {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
         </Select>
         <Select value={month} onChange={e => setMonth(+e.target.value)}>
           {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}

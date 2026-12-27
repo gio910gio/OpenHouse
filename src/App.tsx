@@ -10,7 +10,8 @@ import { Layout, NavKey } from './ui/Layout';
 import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
 import { EmployeesHr } from './screens/EmployeesHr';
-import { ManagerPlans, SpecialistReport, PreviousMonthCopy } from './screens/PlanReport';
+import { ManagerPlans } from './screens/ManagerPlans';
+import { SpecialistReport, PreviousMonthCopy } from './screens/PlanReport';
 import { Comparison, Corrections, MonthClosing, Payroll } from './screens/Workflow';
 import {
   DiscrepancyApproval, MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,

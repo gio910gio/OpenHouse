@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, MonthlyPlan, PlanItem, Report, ReportItem } from '../types';
+import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
 
 export function splitFullName(fullName: string): { first: string; last: string } {
   const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
@@ -207,16 +207,17 @@ function mapTariff(r: Record<string, unknown>): Tariff {
   };
 }
 
-function mapPlanItem(r: Record<string, unknown>): PlanItem {
+function mapPlanLine(r: Record<string, unknown>): PlanLine {
   return {
     id: r.id as string,
-    planId: r.plan_id as string,
+    year: Number(r.year),
+    month: Number(r.month),
     childPn: r.child_pn as string,
     programCode: r.program_code as string,
     funderCode: r.funder_code as string,
-    statusCode: r.status_code as string,
-    visits: Number(r.visits ?? 0),
-    price: Number(r.price ?? 0),
+    visitTime: r.visit_time as string,
+    visits: Number(r.visits),
+    note: (r.note as string | null) ?? '',
   };
 }
 
@@ -226,18 +227,6 @@ export const DEFAULT_VISIT_TIMES: RefItem[] = [
   { id: 'visit-time-40', code: '40 წთ', name: '40 წთ', state: 'active' },
   { id: 'visit-time-30', code: '30 წთ', name: '30 წთ', state: 'active' },
 ];
-
-function mapMonthlyPlan(r: Record<string, unknown>, items: PlanItem[]): MonthlyPlan {
-  return {
-    id: r.id as string,
-    year: Number(r.year),
-    month: Number(r.month),
-    employeePn: r.employee_pn as string,
-    managerPn: (r.manager_pn as string | null) ?? '',
-    state: (r.state as MonthlyPlan['state']) ?? 'draft',
-    items,
-  };
-}
 
 function mapReportItem(r: Record<string, unknown>): ReportItem {
   return {
@@ -373,23 +362,61 @@ export async function getTariffHistory(key: { personalNumber: string; programCod
   return (data ?? []).map(mapTariff);
 }
 
-export async function getPlans(): Promise<MonthlyPlan[]> {
-  const [{ data: planRows, error: plansError }, { data: itemRows, error: itemsError }] = await Promise.all([
-    supabase.from('monthly_plans').select('*').order('year', { ascending: false }).order('month', { ascending: false }),
-    supabase.from('plan_items').select('*').order('created_at'),
-  ]);
-  if (plansError) throw plansError;
-  if (itemsError) throw itemsError;
+// ---------- manager plan ----------
 
-  const itemsByPlanId = new Map<string, PlanItem[]>();
-  for (const row of itemRows ?? []) {
-    const item = mapPlanItem(row);
-    const list = itemsByPlanId.get(item.planId) ?? [];
-    list.push(item);
-    itemsByPlanId.set(item.planId, list);
+export type PlanInput = Omit<PlanLine, 'id' | 'year' | 'month'>;
+
+const planRow = (p: PlanInput) => ({
+  child_pn: p.childPn, program_code: p.programCode, funder_code: p.funderCode,
+  visit_time: p.visitTime, visits: p.visits, note: p.note,
+});
+
+function planError(error: { code?: string; message: string }): Error {
+  if (error.code === '23505') return new Error('ასეთი სტრიქონი უკვე არის: იგივე ბავშვი, პროგრამა, დამფინანსებელი და ხანგრძლივობა');
+  if (error.code === '42501') return new Error('უფლება არ გაქვთ ან თვე დახურულია');
+  if (error.code === '23503') return new Error('ბავშვი ან ცნობარის ჩანაწერი ბაზაში აღარ არის');
+  return new Error(error.message);
+}
+
+export async function getPlanLines(year: number, month: number): Promise<PlanLine[]> {
+  const pageSize = 1000; // Supabase ერთ პასუხში მეტს არ აბრუნებს
+  const lines: PlanLine[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase.from('manager_plans').select('*')
+      .eq('year', year).eq('month', month).order('id').range(from, from + pageSize - 1);
+    if (error) throw planError(error);
+    lines.push(...(data ?? []).map(mapPlanLine));
+    if ((data ?? []).length < pageSize) return lines;
   }
+}
 
-  return (planRows ?? []).map(row => mapMonthlyPlan(row, itemsByPlanId.get(row.id as string) ?? []));
+export async function isMonthClosed(year: number, month: number): Promise<boolean> {
+  const { data, error } = await supabase.from('month_closings').select('closed').eq('year', year).eq('month', month).maybeSingle();
+  if (error) throw error;
+  return !!data?.closed;
+}
+
+export async function savePlanLine(year: number, month: number, input: PlanInput, id?: string): Promise<void> {
+  const { data, error } = id
+    ? await supabase.from('manager_plans').update(planRow(input)).eq('id', id).select('id')
+    : await supabase.from('manager_plans').insert({ year, month, ...planRow(input) }).select('id');
+  if (error) throw planError(error);
+  if (!data?.length) throw new Error('ვერ შეინახა: სტრიქონი აღარ არსებობს ან თვე დახურულია');
+}
+
+export async function deletePlanLine(id: string): Promise<void> {
+  const { data, error } = await supabase.from('manager_plans').delete().eq('id', id).select('id');
+  if (error) throw planError(error);
+  if (!data?.length) throw new Error('ვერ წაიშალა: სტრიქონი აღარ არსებობს ან თვე დახურულია');
+}
+
+/** მთელი თვის გეგმას ანაცვლებს ერთ ტრანზაქციაში. */
+export async function replaceMonthPlan(year: number, month: number, items: PlanInput[], fileName: string, sha256: string): Promise<number> {
+  const { data, error } = await supabase.rpc('replace_month_plan', {
+    p_year: year, p_month: month, p_items: items.map(planRow), p_file_name: fileName, p_file_sha256: sha256,
+  });
+  if (error) throw planError(error);
+  return Number(data);
 }
 
 export async function getReports(): Promise<Report[]> {
@@ -409,11 +436,6 @@ export async function getReports(): Promise<Report[]> {
   }
 
   return (reportRows ?? []).map(row => mapReport(row, itemsByReportId.get(row.id as string) ?? []));
-}
-
-export async function loadWorkflowData() {
-  const [plans, reports] = await Promise.all([getPlans(), getReports()]);
-  return { plans, reports };
 }
 
 export async function saveReport(r: Report): Promise<Report> {
@@ -734,6 +756,7 @@ export async function updateChild(c: Child, actorPn: string): Promise<Child | nu
 
 export async function canDeleteChild(pn: string): Promise<{ ok: boolean; reason?: string }> {
   const checks: [string, string][] = [
+    ['manager_plans', 'child_pn'],
     ['plan_items', 'child_pn'],
     ['report_items', 'child_pn'],
     ['deviations', 'child_pn'],
@@ -763,6 +786,7 @@ export type RefKind = 'programs' | 'funders' | 'statuses' | 'visit_times';
 function refUsageChecks(kind: RefKind): [string, string][] {
   if (kind === 'visit_times') {
     return [
+      ['manager_plans', 'visit_time'],
       ['tariffs', 'visit_time'],
       ['report_items', 'visit_time'],
     ];
@@ -770,6 +794,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
   const col = kind === 'programs' ? 'program_code' : kind === 'funders' ? 'funder_code' : 'status_code';
   return [
     ['tariffs', col],
+    ['manager_plans', col],
     ['plan_items', col],
     ['report_items', col],
     ['deviations', col],
@@ -910,12 +935,6 @@ export async function updateTariff(t: Tariff, actorPn: string) {
 }
 
 export async function canDeleteTariff(t: Tariff): Promise<{ ok: boolean; reason?: string }> {
-  const { count, error } = await supabase.from('plan_items').select('id', { count: 'exact', head: true })
-    .eq('program_code', t.programCode)
-    .eq('funder_code', t.funderCode)
-    .eq('status_code', t.statusCode);
-  if (error) throw error;
-  if ((count ?? 0) > 0) return { ok: false, reason: 'დაკავშირებული ჩანაწერები: plan_items' };
   const { count: rc, error: re } = await supabase.from('report_items').select('id', { count: 'exact', head: true })
     .eq('program_code', t.programCode)
     .eq('funder_code', t.funderCode)

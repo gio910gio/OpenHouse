@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useStore } from '../store';
 import { useT } from '../i18n';
+import { YEARS } from '../lib/months';
 import { Card, PageHeader, Button, Select, Badge, Table, Th, Td, Empty, Input } from '../ui/primitives';
 import { Field, Modal } from './BasicScreens';
 import type { Deviation, DeviationKind } from '../types';
@@ -70,7 +71,7 @@ export function DiscrepancyApproval() {
 
       <Card className="p-4 mb-4 flex flex-wrap items-center gap-3">
         <Select value={year} onChange={e => setYear(+e.target.value)}>
-          {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
+          {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
         </Select>
         <Select value={month} onChange={e => setMonth(+e.target.value)}>
           {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}

@@ -15,6 +15,7 @@ import {
 import { useStore } from '../store';
 import type { NavKey } from '../ui/Layout';
 import type { Role } from '../types';
+import { usePlan } from '../lib/usePlan';
 
 type StatCardProps = {
   title: string;
@@ -187,12 +188,13 @@ export function Dashboard({ onNavigate }: { onNavigate?: (key: NavKey) => void }
     children,
     deviations,
     reports,
-    plans,
     payroll,
     notifications,
     currentUserPn,
     previewRole,
   } = useStore();
+  const now = new Date();
+  const plan = usePlan(now.getFullYear(), now.getMonth() + 1);
   const user = employees.find(employee => employee.personalNumber === currentUserPn) ?? employees[0];
   const role = (previewRole ?? user?.role ?? 'specialist') as Role;
   const recentNotifications = notifications
@@ -217,17 +219,14 @@ export function Dashboard({ onNavigate }: { onNavigate?: (key: NavKey) => void }
 
   if (role === 'specialist' && user) {
     const myReports = reports.filter(report => report.employeePn === user.personalNumber);
-    const myPlans = plans.filter(plan => plan.employeePn === user.personalNumber);
     const myRejected = deviations.filter(deviation => deviation.employeePn === user.personalNumber && deviation.state === 'rejected');
     const myPayroll = payroll.filter(entry => entry.employeePn === user.personalNumber);
-    const plannedVisits = myPlans.reduce((sum, plan) => sum + plan.items.reduce((inner, item) => inner + item.visits, 0), 0);
     const reportedVisits = myReports.reduce((sum, report) => sum + report.items.reduce((inner, item) => inner + item.visits, 0), 0);
 
     return (
       <div className="space-y-6">
         <section className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
           <StatCard title="ჩემი რეპორტები" value={String(myReports.length)} icon={ClipboardList} onClick={() => onNavigate?.('reports')} />
-          <StatCard title="გეგმური ვიზიტები" value={String(plannedVisits)} icon={CalendarDays} onClick={() => onNavigate?.('plans')} />
           <StatCard title="შესრულებული ვიზიტები" value={String(reportedVisits)} trend="მიმდინარე პერიოდი" icon={CheckCircle2} onClick={() => onNavigate?.('reports')} />
           <StatCard title="ჩასწორებები" value={String(myRejected.length)} icon={AlertTriangle} onClick={() => onNavigate?.('corrections')} />
         </section>
@@ -266,7 +265,6 @@ export function Dashboard({ onNavigate }: { onNavigate?: (key: NavKey) => void }
   if (role === 'manager' && user) {
     const team = employees.filter(employee => employee.managerPn === user.personalNumber || employee.role === 'specialist');
     const teamPns = new Set(team.map(employee => employee.personalNumber));
-    const teamPlans = plans.filter(plan => teamPns.has(plan.employeePn));
     const teamReports = reports.filter(report => teamPns.has(report.employeePn));
     const teamDeviations = deviations.filter(deviation => teamPns.has(deviation.employeePn));
     const submittedReports = teamReports.filter(report => report.state === 'submitted').length;
@@ -275,7 +273,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (key: NavKey) => void }
       <div className="space-y-6">
         <section className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
           <StatCard title="ჩემი სპეციალისტები" value={String(team.length)} icon={Users} onClick={() => onNavigate?.('employees')} />
-          <StatCard title="გეგმები" value={String(teamPlans.length)} icon={CalendarDays} onClick={() => onNavigate?.('plans')} />
+          <StatCard title="ამ თვის გეგმა (სტრიქონი)" value={String(plan.lines.length)} icon={CalendarDays} onClick={() => onNavigate?.('plans')} />
           <StatCard title="ჩაბარებული რეპორტები" value={String(submittedReports)} icon={ClipboardList} onClick={() => onNavigate?.('reports')} />
           <StatCard title="გადასამოწმებელი აცდენები" value={String(teamDeviations.filter(d => d.state === 'pending').length)} icon={AlertTriangle} onClick={() => onNavigate?.('comparison')} />
         </section>
@@ -330,7 +328,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (key: NavKey) => void }
         <StatCard title="თანამშრომლები" value={String(employees.length || 152)} trend="5% ზრდა" icon={Users} onClick={() => onNavigate?.('employees')} />
         <StatCard title="ბავშვები" value={String(children.length || 1284)} trend="12% ზრდა" icon={Baby} onClick={() => onNavigate?.('children')} />
         <StatCard title="შეტყობინებები" value={`${pendingDeviations || 45} ახალი`} icon={Mail} />
-        <StatCard title="ახალი რეგისტრაციები" value={String(newReports || plans.length || 68)} trend="15% ზრდა" icon={FilePlus2} />
+        <StatCard title="ახალი რეგისტრაციები" value={String(newReports || 68)} trend="15% ზრდა" icon={FilePlus2} />
       </section>
 
       <section className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_1fr]">

@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import type {
-  Employee, Child, RefItem, Tariff, MonthlyPlan, Report, Deviation,
-  PayrollEntry, MonthClosing, AuditEntry, Notification, DeviationKind,
+  Employee, Child, RefItem, Tariff, Report, Deviation,
+  PayrollEntry, MonthClosing, AuditEntry, Notification,
   EmployeeEmploymentPeriod, Role,
 } from './types';
-import { getSessionProfile, loadBasics as loadBasicsFromDb, loadWorkflowData, signIn, signOut } from './lib/api';
+import { getSessionProfile, loadBasics as loadBasicsFromDb, getPlanLines, getReports, signIn, signOut } from './lib/api';
 import type { SessionProfile } from './lib/api';
+import { compareMonth } from './lib/comparison';
 import { isSupabaseConfigured } from './lib/supabase';
 
 interface State {
@@ -23,7 +24,6 @@ interface State {
   statuses: RefItem[];
   visitTimes: RefItem[];
   tariffs: Tariff[];
-  plans: MonthlyPlan[];
   reports: Report[];
   deviations: Deviation[];
   payroll: PayrollEntry[];
@@ -51,10 +51,9 @@ interface State {
   upsertTariff: (t: Tariff) => void;
   setTariffs: (list: Tariff[]) => void;
 
-  upsertPlan: (p: MonthlyPlan) => void;
   upsertReport: (r: Report) => void;
 
-  runComparison: (year: number, month: number) => void;
+  runComparison: (year: number, month: number) => Promise<void>;
   resolveDeviation: (id: string, state: 'approved' | 'rejected', note: string) => void;
   computePayroll: (year: number, month: number) => void;
   addManualPayroll: (entry: Omit<PayrollEntry, 'id'>) => void;
@@ -94,7 +93,6 @@ const emptyData = {
   statuses: [],
   visitTimes: [],
   tariffs: [],
-  plans: [],
   reports: [],
   deviations: [],
   payroll: [],
@@ -147,8 +145,8 @@ export const useStore = create<State>((set, get) => ({
       const data = await loadBasicsFromDb(get().previewRole);
       if (!stillMe()) return;
       set({ ...data, basicsStatus: 'ready' });
-      const workflow = await loadWorkflowData();
-      if (stillMe()) set({ plans: workflow.plans, reports: workflow.reports });
+      const reports = await getReports();
+      if (stillMe()) set({ reports });
     } catch (err) {
       if (stillMe()) set({ basicsStatus: 'error', basicsError: formatError(err) });
     }
@@ -221,43 +219,14 @@ export const useStore = create<State>((set, get) => ({
   })),
   setTariffs: (list) => set({ tariffs: list }),
 
-  upsertPlan: (p) => set(s => ({
-    plans: s.plans.some(x => x.id === p.id) ? s.plans.map(x => x.id === p.id ? p : x) : [...s.plans, p],
-  })),
   upsertReport: (r) => set(s => ({
     reports: s.reports.some(x => x.id === r.id) ? s.reports.map(x => x.id === r.id ? r : x) : [...s.reports, r],
   })),
 
-  runComparison: (year, month) => {
-    const { plans, reports, tariffs } = get();
-    const deviations: Deviation[] = [];
-
-    for (const report of reports.filter(r => r.year === year && r.month === month)) {
-      const plan = plans.find(p => p.year === year && p.month === month && p.employeePn === report.employeePn);
-      for (const item of report.items) {
-        const planItem = plan?.items.find(pi =>
-          pi.childPn === item.childPn && pi.programCode === item.programCode &&
-          pi.funderCode === item.funderCode && pi.statusCode === item.statusCode);
-        const tariff = tariffs.find(t =>
-          t.personalNumber === report.employeePn && t.programCode === item.programCode &&
-          t.funderCode === item.funderCode && t.statusCode === item.statusCode);
-        const tariffPrice = tariff?.price ?? 0;
-
-        const push = (kind: DeviationKind, required = true) => deviations.push({
-          id: uid(), year, month, employeePn: report.employeePn, childPn: item.childPn,
-          programCode: item.programCode, funderCode: item.funderCode, statusCode: item.statusCode,
-          kind, planVisits: planItem?.visits ?? 0, reportVisits: item.visits,
-          tariffPrice, reportPrice: item.price, state: 'pending', resolutionNote: '', required,
-        });
-
-        if (!planItem) push('child_outside_plan');
-        else {
-          if (item.visits > planItem.visits) push('visits_gt_plan');
-          else if (item.visits < planItem.visits) push('visits_lt_plan', false);
-          if (item.overridePrice && item.price !== tariffPrice) push('price_differs');
-        }
-      }
-    }
+  runComparison: async (year, month) => {
+    const lines = await getPlanLines(year, month);
+    const { reports, tariffs } = get();
+    const deviations = compareMonth(year, month, reports, lines, tariffs, uid);
     set({ deviations: [...get().deviations.filter(d => !(d.year === year && d.month === month)), ...deviations] });
     get().addAudit({ actorPn: get().currentUserPn ?? '', action: 'comparison_run', entity: 'deviation', entityId: `${year}-${month}`, details: { count: deviations.length } });
   },

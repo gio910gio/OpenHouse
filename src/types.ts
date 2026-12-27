@@ -106,25 +106,17 @@ export interface Tariff {
   validTo?: string | null;
 }
 
-export interface PlanItem {
-  id: string;
-  planId: string;
-  childPn: string;
-  programCode: string;
-  funderCode: string;
-  statusCode: string;
-  visits: number;
-  price: number;
-}
-
-export interface MonthlyPlan {
+/** გეგმის ერთი სტრიქონი: რამდენი ვიზიტია დაშვებული ბავშვზე თვეში. */
+export interface PlanLine {
   id: string;
   year: number;
   month: number;
-  employeePn: string;
-  managerPn: string;
-  state: 'draft' | 'submitted' | 'approved';
-  items: PlanItem[];
+  childPn: string;
+  programCode: string;
+  funderCode: string;
+  visitTime: string;
+  visits: number;
+  note: string;
 }
 
 export interface ReportItem {
