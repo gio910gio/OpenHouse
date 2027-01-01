@@ -65,12 +65,19 @@ export async function issueTemporaryPassword(employeeId: string): Promise<string
   return data.temporaryPassword;
 }
 
+/** პაროლის პირობები. იგივე მოწმდება სერვერზე: supabase/functions/_shared/http.ts */
+export const passwordRules: { label: string; ok: (password: string) => boolean }[] = [
+  { label: 'მინიმუმ 6 სიმბოლო', ok: p => p.length >= 6 && p.length <= 72 },
+  { label: 'დიდი ინგლისური ასო (A–Z)', ok: p => /[A-Z]/.test(p) },
+  { label: 'პატარა ინგლისური ასო (a–z)', ok: p => /[a-z]/.test(p) },
+  { label: 'ციფრი (0–9)', ok: p => /[0-9]/.test(p) },
+  { label: 'ნიშანი, მაგ. ! @ # $ % & * ?', ok: p => /[!-/:-@[-`{-~]/.test(p) },
+  { label: 'მხოლოდ ინგლისური ასოები, ციფრები და ნიშნები (ქართული ასო და გამოტოვება არ შეიძლება)', ok: p => /^[!-~]+$/.test(p) },
+];
+
 export function passwordProblem(password: string): string | null {
-  if (password.length < 6) return 'პაროლი უნდა იყოს მინიმუმ 6 სიმბოლო';
-  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-    return 'პაროლში უნდა იყოს დიდი და პატარა ლათინური ასო, ციფრი და სპეციალური სიმბოლო';
-  }
-  return null;
+  const failed = passwordRules.filter(rule => !rule.ok(password));
+  return failed.length ? 'პაროლი პირობებს არ აკმაყოფილებს — იხილეთ სია' : null;
 }
 
 export type PersonLookupResult = {

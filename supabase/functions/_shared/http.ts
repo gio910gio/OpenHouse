@@ -60,6 +60,7 @@ export async function getCaller(request: Request) {
 export function passwordProblem(password: string): string | null {
   if (password.length < 6) return 'პაროლი უნდა იყოს მინიმუმ 6 სიმბოლო';
   if (password.length > 72) return 'პაროლი ძალიან გრძელია';
+  if (!/^[!-~]+$/.test(password)) return 'პაროლში მხოლოდ ინგლისური ასოები, ციფრები და ნიშნებია დასაშვები';
   if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
     return 'პაროლში უნდა იყოს დიდი და პატარა ლათინური ასო, ციფრი და სპეციალური სიმბოლო';
   }

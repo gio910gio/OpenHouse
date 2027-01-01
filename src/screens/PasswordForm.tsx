@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import { changeOwnPassword, passwordProblem } from '../lib/api';
+import { Check, Circle, X } from 'lucide-react';
+import { changeOwnPassword, passwordProblem, passwordRules } from '../lib/api';
 import { useStore } from '../store';
 import { Button, Input } from '../ui/primitives';
 
@@ -45,7 +46,19 @@ export function PasswordForm({ requireCurrent }: { requireCurrent: boolean }) {
       {requireCurrent && field('current', 'მიმდინარე პაროლი', current, setCurrent, 'current-password')}
       {field('next', 'ახალი პაროლი', next, setNext, 'new-password')}
       {field('repeat', 'გაიმეორეთ ახალი პაროლი', repeat, setRepeat, 'new-password')}
-      <p className="text-xs text-slate-500">მინიმუმ 6 სიმბოლო: დიდი და პატარა ლათინური ასო, ციფრი და სპეციალური სიმბოლო.</p>
+      <ul id={`${id}-rules`} aria-label="პაროლის პირობები" className="space-y-1 text-xs">
+        {[...passwordRules, { label: 'ორივე ველში ერთი და იგივე პაროლია', ok: (p: string) => p === repeat }].map((rule, i) => {
+          const waiting = !next || (i === passwordRules.length && !repeat);
+          const ok = !waiting && rule.ok(next);
+          const Icon = waiting ? Circle : ok ? Check : X;
+          return (
+            <li key={rule.label} className={`flex items-start gap-2 ${waiting ? 'text-slate-500' : ok ? 'text-emerald-700' : 'text-red-600'}`}>
+              <Icon size={14} className="mt-0.5 shrink-0" aria-hidden />
+              <span>{rule.label}<span className="sr-only">{waiting ? '' : ok ? ' — სრულდება' : ' — არ სრულდება'}</span></span>
+            </li>
+          );
+        })}
+      </ul>
       {message && <div role="alert" className={`text-sm ${message.ok ? 'text-emerald-700' : 'text-red-600'}`}>{message.text}</div>}
       <Button type="submit" className="w-full justify-center" disabled={busy}>{busy ? 'ინახება...' : 'შენახვა'}</Button>
     </form>
