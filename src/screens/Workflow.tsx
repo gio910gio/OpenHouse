@@ -6,6 +6,7 @@ import { Field, Modal, NotSavedBanner } from '../ui/shared';
 import type { DeviationKind } from '../types';
 import { Play, Lock, Plus } from 'lucide-react';
 import { payrollTaxes } from '../store';
+import { errorText } from '../lib/common';
 import { MonthPicker } from '../ui/MonthPicker';
 import { usePlan } from '../lib/usePlan';
 
@@ -135,6 +136,7 @@ export function Payroll() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [manual, setManual] = useState<{ employeePn: string; gross: number; comment: string } | null>(null);
+  const [error, setError] = useState('');
   const canAddManual = previewRole === 'director' || previewRole === 'admin';
 
   const list = payroll.filter(p => p.year === year && p.month === month);
@@ -143,7 +145,7 @@ export function Payroll() {
     <div>
       <PageHeader title={t('payroll')} actions={
         <>
-          <Button onClick={() => computePayroll(year, month)}><Play size={16} /> {t('compute')}</Button>
+          <Button onClick={() => { setError(''); computePayroll(year, month).catch(e => setError(errorText(e))); }}><Play size={16} /> {t('compute')}</Button>
           {canAddManual && <Button variant="secondary" onClick={() => setManual({ employeePn: '', gross: 0, comment: '' })}><Plus size={16} /> {t('manual_addition')}</Button>}
         </>
       } />
@@ -151,17 +153,21 @@ export function Payroll() {
       <Card className="p-4 mb-4 flex gap-2">
         <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
       </Card>
+      {error && <Card className="mb-4 border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</Card>}
       <Card>
         {list.length === 0 ? <Empty text={t('no_data')} /> : (
           <Table>
-            <thead><tr><Th>{t('name')}</Th><Th>{t('gross')}</Th><Th>{t('pension')}</Th><Th>{t('income_tax')}</Th><Th>{t('net')}</Th><Th>{' '}</Th></tr></thead>
+            <thead><tr><Th>{t('name')}</Th><Th>ფიქსირებული</Th><Th>გამომუშავება</Th><Th>ბონუსი</Th><Th>დარიცხული</Th><Th>{t('pension')}</Th><Th>{t('income_tax')}</Th><Th>{t('net')}</Th><Th>{' '}</Th></tr></thead>
             <tbody>
               {list.map(p => {
                 const emp = employees.find(e => e.personalNumber === p.employeePn);
                 return (
                   <tr key={p.id}>
                     <Td>{emp?.fullName}{p.manual && <Badge tone="amber">{t('manual_addition')}</Badge>}</Td>
-                    <Td>{p.gross.toFixed(2)}</Td>
+                    <Td>{p.fixed.toFixed(2)}</Td>
+                    <Td>{p.earned.toFixed(2)}</Td>
+                    <Td>{p.bonus.toFixed(2)}</Td>
+                    <Td className="font-medium">{p.gross.toFixed(2)}</Td>
                     <Td className="text-slate-500">{p.pension.toFixed(2)}</Td>
                     <Td className="text-slate-500">{p.incomeTax.toFixed(2)}</Td>
                     <Td className="font-semibold">{p.net.toFixed(2)}</Td>
@@ -187,7 +193,7 @@ export function Payroll() {
             <div className="flex gap-2 pt-2">
               <Button disabled={!manual.employeePn || !manual.comment.trim() || !manual.gross} onClick={() => {
                 const enrolled = !!employees.find(e => e.personalNumber === manual.employeePn)?.pensionEnrolled;
-                addManualPayroll({ year, month, employeePn: manual.employeePn, gross: manual.gross, ...payrollTaxes(manual.gross, enrolled), manual: true, comment: manual.comment.trim() });
+                addManualPayroll({ year, month, employeePn: manual.employeePn, fixed: 0, earned: 0, bonus: 0, gross: manual.gross, ...payrollTaxes(manual.gross, enrolled), manual: true, comment: manual.comment.trim() });
                 setManual(null);
               }}>{t('save')}</Button>
               <Button variant="secondary" onClick={() => setManual(null)}>{t('close')}</Button>

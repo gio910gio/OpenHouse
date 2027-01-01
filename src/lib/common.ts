@@ -17,6 +17,7 @@ export function errorText(error: unknown): string {
   const e = (error && typeof error === 'object' ? error : {}) as { message?: unknown; code?: unknown };
   if (e.code === '23505') return 'ასეთი ჩანაწერი უკვე არსებობს (შეიძლება წაშლილებში)';
   if (e.code === '23503') return 'დაკავშირებული ჩანაწერი არსებობს ან ვერ მოიძებნა';
+  if (e.code === 'PGRST205' || e.code === '42P01') return 'ბაზის ეს ნაწილი ჯერ გაშვებული არ არის';
   if (e.code === '42501') return 'ამ მოქმედების უფლება არ გაქვთ';
   if (typeof e.message === 'string' && e.message) {
     return /failed to fetch|networkerror|load failed/i.test(e.message) ? 'ინტერნეტთან ან სერვერთან კავშირი არ არის' : e.message;
@@ -68,10 +69,11 @@ export const ACTION_LABEL: Record<string, string> = {
   issue_temporary_password: 'დროებითი პაროლი', change_password: 'პაროლის შეცვლა',
   add_fixed_salary: 'ფიქსირებული ხელფასი', add_employment_period: 'მუშაობის პერიოდი', update_employment_period: 'პერიოდის შეცვლა',
   plan_insert: 'სტრიქონის დამატება', plan_update: 'სტრიქონის შეცვლა', plan_delete: 'სტრიქონის წაშლა', plan_upload: 'Excel-ის ატვირთვა',
+  bonus_add: 'დამატება', bonus_cancel: 'გაუქმება',
   report_draft: 'რეპორტის შენახვა', report_submitted: 'რეპორტის გაგზავნა',
 };
 
 export const ENTITY_LABEL: Record<string, string> = {
   employees: 'თანამშრომელი', children: 'ბავშვი', programs: 'პროგრამა', funders: 'დამფინანსებელი', statuses: 'სტატუსი',
-  visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', manager_plans: 'გეგმა',
+  visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', manager_plans: 'გეგმა', employee_bonuses: 'ბონუსი',
 };

@@ -69,9 +69,6 @@ const CHILDREN_HEADER_ALIASES: Record<string, string> = {
   პენსია: 'pension_enrolled',
   საპენსიო: 'pension_enrolled',
   საპენსიოში_ჩართულია: 'pension_enrolled',
-  ფიქსირებული_ხელფასი: 'has_fixed_salary',
-  ვიზიტზე_ანაზღაურება: 'has_per_visit',
-  ბონუსი: 'has_bonus',
   დაქირავების_თარიღი: 'hire_date',
   მიღების_თარიღი: 'hire_date',
   წასვლის_თარიღი: 'leave_date',
@@ -263,9 +260,6 @@ export interface ParsedEmployeeRow {
   role?: Role;
   iban?: string;
   pensionEnrolled?: boolean;
-  hasFixedSalary?: boolean;
-  hasPerVisit?: boolean;
-  hasBonus?: boolean;
   hireDate?: string;
   leaveDate?: string;
   accountStatus?: Employee['accountStatus'];
@@ -273,19 +267,19 @@ export interface ParsedEmployeeRow {
 
 const EMPLOYEE_CANONICAL_HEADER = [
   'personal_number', 'first_name', 'last_name', 'email', 'phone', 'role',
-  'iban', 'pension_enrolled', 'has_fixed_salary', 'has_per_visit', 'has_bonus',
+  'iban', 'pension_enrolled',
   'hire_date', 'leave_date', 'account_status',
 ];
 
 const EMPLOYEE_TEMPLATE_HEADER = [
   'პირადი ნომერი', 'სახელი', 'გვარი', 'ელფოსტა', 'ტელეფონი', 'როლი',
-  'IBAN', 'საპენსიოში ჩართულია', 'ფიქსირებული ხელფასი', 'ვიზიტზე ანაზღაურება', 'ბონუსი',
+  'IBAN', 'საპენსიოში ჩართულია',
   'დაქირავების თარიღი', 'წასვლის თარიღი', 'სტატუსი',
 ];
 
 const EMPLOYEE_EXAMPLE: (string | number)[] = [
   '12345678901', 'გიორგი', 'კვაბზირიძე', 'gio@example.com', '+995 555 12 34 56',
-  'სპეციალისტი', 'GE00TB0000000000000000', 'კი', 'არა', 'კი', 'არა',
+  'სპეციალისტი', 'GE00TB0000000000000000', 'კი',
   '2026-05-19', '', 'აქტიური',
 ];
 
@@ -310,7 +304,7 @@ export function downloadEmployeesTemplate() {
   const ws = XLSX.utils.aoa_to_sheet([EMPLOYEE_TEMPLATE_HEADER, EMPLOYEE_EXAMPLE]);
   ws['!cols'] = [
     { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 24 }, { wch: 20 }, { wch: 14 },
-    { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 12 },
+    { wch: 28 }, { wch: 20 },
     { wch: 12 }, { wch: 12 }, { wch: 16 },
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Employees');
@@ -392,24 +386,9 @@ export async function parseEmployeesExcel(file: File): Promise<{ rows: ParsedEmp
     }
 
     const pension = parseBool(n.pension_enrolled); if (pension !== undefined) row.pensionEnrolled = pension;
-    const fixed = parseBool(n.has_fixed_salary); if (fixed !== undefined) row.hasFixedSalary = fixed;
-    const perVisit = parseBool(n.has_per_visit); if (perVisit !== undefined) row.hasPerVisit = perVisit;
-    const bonus = parseBool(n.has_bonus); if (bonus !== undefined) row.hasBonus = bonus;
 
     if (cellStr(n.pension_enrolled) && pension === undefined) {
       errors.push({ row: rowNumber, message: 'საპენსიო: ჩაწერეთ კი ან არა' });
-      return;
-    }
-    if (cellStr(n.has_fixed_salary) && fixed === undefined) {
-      errors.push({ row: rowNumber, message: 'ფიქსირებული ხელფასი: ჩაწერეთ კი ან არა' });
-      return;
-    }
-    if (cellStr(n.has_per_visit) && perVisit === undefined) {
-      errors.push({ row: rowNumber, message: 'ვიზიტზე ანაზღაურება: ჩაწერეთ კი ან არა' });
-      return;
-    }
-    if (cellStr(n.has_bonus) && bonus === undefined) {
-      errors.push({ row: rowNumber, message: 'ბონუსი: ჩაწერეთ კი ან არა' });
       return;
     }
     if (cellStr(n.hire_date) && !row.hireDate) {

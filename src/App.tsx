@@ -10,6 +10,7 @@ import { Layout, NavKey } from './ui/Layout';
 import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
 import { EmployeesHr } from './screens/EmployeesHr';
+import { Bonuses } from './screens/Bonuses';
 import { ManagerPlans } from './screens/ManagerPlans';
 import { SpecialistReport } from './screens/PlanReport';
 import { Comparison, Corrections, MonthClosing, Payroll } from './screens/Workflow';
@@ -84,6 +85,7 @@ function App() {
       case 'corrections': return <Corrections />;
       case 'closing': return <MonthClosing />;
       case 'monthly_general': return <MonthlyGeneralReport />;
+      case 'bonuses': return <Bonuses />;
       case 'payroll': return <Payroll />;
       case 'my_payroll': return <MyPayroll />;
       case 'pension': return <PensionReport />;

@@ -3,7 +3,7 @@ import type {
   Employee, Child, RefItem, Tariff, Report, Deviation,
   PayrollEntry, Role,
 } from './types';
-import { getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getPlanLines, getReports, signIn, signOut } from './lib/api';
+import { getBonuses, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getPlanLines, getReports, signIn, signOut } from './lib/api';
 import type { SessionProfile } from './lib/api';
 import { compareMonth, tariffsForMonth } from './lib/comparison';
 import { errorText } from './lib/common';
@@ -45,7 +45,7 @@ interface State {
 
   runComparison: (year: number, month: number) => Promise<void>;
   resolveDeviation: (id: string, state: 'approved' | 'rejected', note: string) => void;
-  computePayroll: (year: number, month: number) => void;
+  computePayroll: (year: number, month: number) => Promise<void>;
   addManualPayroll: (entry: Omit<PayrollEntry, 'id'>) => void;
 }
 
@@ -180,28 +180,39 @@ export const useStore = create<State>((set, get) => ({
     set(s => ({ deviations: s.deviations.map(d => d.id === id ? { ...d, state, resolutionNote: note } : d) }));
   },
 
-  computePayroll: (year, month) => {
+  // დარიცხული = ფიქსირებული + გამომუშავება რეპორტიდან + თვის ბონუსები
+  computePayroll: async (year, month) => {
+    const [fixedById, bonuses] = await Promise.all([getFixedSalaries(year, month), getBonuses(year, month)]);
+    const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
     const { reports, deviations, employees } = get();
     const tariffs = tariffsForMonth(get().tariffs, year, month);
     const entries: PayrollEntry[] = [];
 
-    for (const report of reports.filter(r => r.year === year && r.month === month && r.state !== 'draft')) {
-      let gross = 0;
-      for (const item of report.items) {
+    for (const employee of employees) {
+      const left = !!employee.leaveDate && employee.leaveDate < monthStart;
+      const fixed = left ? 0 : fixedById.get(employee.id) ?? 0;
+      const bonus = bonuses.filter(b => b.employeeId === employee.id && !b.cancelledAt).reduce((sum, b) => sum + b.amount, 0);
+      const report = reports.find(r => r.year === year && r.month === month && r.employeePn === employee.personalNumber && r.state !== 'draft');
+      let earned = 0;
+      for (const item of report?.items ?? []) {
         let price = item.price; // ტარიფის ფასი, რომელიც ბაზამ რეპორტის შენახვისას ჩაწერა
         if (item.overridePrice) {
           const approved = deviations.some(d =>
-            d.year === year && d.month === month && d.employeePn === report.employeePn &&
+            d.year === year && d.month === month && d.employeePn === employee.personalNumber &&
             d.childPn === item.childPn && d.programCode === item.programCode && d.funderCode === item.funderCode &&
             d.statusCode === item.statusCode && d.kind === 'price_differs' && d.state === 'approved');
           if (!approved) price = tariffs.find(t =>
-            t.personalNumber === report.employeePn && t.programCode === item.programCode &&
+            t.personalNumber === employee.personalNumber && t.programCode === item.programCode &&
             t.funderCode === item.funderCode && t.statusCode === item.statusCode)?.price ?? 0;
         }
-        gross += price * item.visits;
+        earned += price * item.visits;
       }
-      const enrolled = !!employees.find(e => e.personalNumber === report.employeePn)?.pensionEnrolled;
-      entries.push({ id: uid(), year, month, employeePn: report.employeePn, gross, ...payrollTaxes(gross, enrolled), manual: false, comment: '' });
+      const gross = money(fixed + earned + bonus);
+      if (gross === 0) continue;
+      entries.push({
+        id: uid(), year, month, employeePn: employee.personalNumber, fixed, earned: money(earned), bonus: money(bonus), gross,
+        ...payrollTaxes(gross, !!employee.pensionEnrolled), manual: false, comment: '',
+      });
     }
     set(s => ({ payroll: [...s.payroll.filter(p => !(p.year === year && p.month === month && !p.manual)), ...entries] }));
   },

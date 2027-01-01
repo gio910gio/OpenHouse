@@ -10,6 +10,7 @@ import {
   FileBarChart,
   FileSpreadsheet,
   FileStack,
+  Gift,
   GitCompare,
   History,
   KeyRound,
@@ -36,7 +37,7 @@ export type NavKey =
   | 'dashboard' | 'employees' | 'children' | 'users' | 'reference' | 'tariffs'
   | 'plans' | 'reports' | 'comparison' | 'discrepancies' | 'corrections'
   | 'closing' | 'monthly_general' | 'payroll' | 'my_payroll' | 'pension' | 'income_tax' | 'net_payout'
-  | 'packages' | 'balances'
+  | 'packages' | 'balances' | 'bonuses'
   | 'close_history' | 'audit' | 'files_history'
   | 'settings';
 
@@ -90,6 +91,7 @@ const GROUPS: Group[] = [
       { key: 'packages', label: 'პაკეტები', icon: Package, roles: ['manager', 'director', 'administrator', 'admin'] },
       { key: 'balances', label: 'ბალანსები', icon: Coins, roles: ['manager', 'director', 'administrator', 'admin'] },
       { key: 'monthly_general', label: 'თვის რეპორტი', icon: FileBarChart, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'bonuses', label: 'ბონუსები', icon: Gift, roles: ['manager', 'director', 'admin'] },
       { key: 'payroll', label: 'ხელფასები', icon: Wallet, roles: ['director', 'admin'] },
       { key: 'my_payroll', label: 'ჩემი ხელფასი', icon: PiggyBank, roles: ['specialist'] },
       { key: 'pension', label: 'საპენსიო', icon: Wallet, roles: ['director', 'admin'] },

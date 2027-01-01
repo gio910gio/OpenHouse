@@ -36,9 +36,6 @@ type EmployeeForm = {
   role: Role;
   iban: string;
   pensionEnrolled: boolean;
-  hasFixedSalary: boolean;
-  hasPerVisit: boolean;
-  hasBonus: boolean;
 };
 
 type PersonLookupState = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
@@ -76,9 +73,6 @@ function emptyEmployeeForm(): EmployeeForm {
     role: 'specialist',
     iban: '',
     pensionEnrolled: false,
-    hasFixedSalary: false,
-    hasPerVisit: true,
-    hasBonus: false,
   };
 }
 
@@ -104,9 +98,6 @@ function formToEmployee(form: EmployeeForm): Employee {
     accountStatus: 'active',
     pensionEnrolled: form.pensionEnrolled,
     iban: form.iban.trim() || null,
-    hasFixedSalary: form.hasFixedSalary,
-    hasPerVisit: form.hasPerVisit,
-    hasBonus: form.hasBonus,
   };
 }
 
@@ -121,9 +112,6 @@ function employeeToForm(e: Employee): EmployeeForm {
     role: e.role,
     iban: e.iban ?? '',
     pensionEnrolled: !!e.pensionEnrolled,
-    hasFixedSalary: !!e.hasFixedSalary,
-    hasPerVisit: e.hasPerVisit !== false,
-    hasBonus: !!e.hasBonus,
   };
 }
 
@@ -231,9 +219,6 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
       accountStatus: row.accountStatus ?? current?.accountStatus ?? 'active',
       pensionEnrolled: row.pensionEnrolled ?? current?.pensionEnrolled ?? false,
       iban: row.iban ?? current?.iban ?? null,
-      hasFixedSalary: row.hasFixedSalary ?? current?.hasFixedSalary ?? false,
-      hasPerVisit: row.hasPerVisit ?? current?.hasPerVisit ?? true,
-      hasBonus: row.hasBonus ?? current?.hasBonus ?? false,
     };
   };
 
@@ -266,9 +251,6 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
           if (current) {
             if (row.pensionEnrolled !== undefined) hrPatch.pensionEnrolled = row.pensionEnrolled;
             if (row.iban !== undefined) hrPatch.iban = row.iban;
-            if (row.hasFixedSalary !== undefined) hrPatch.hasFixedSalary = row.hasFixedSalary;
-            if (row.hasPerVisit !== undefined) hrPatch.hasPerVisit = row.hasPerVisit;
-            if (row.hasBonus !== undefined) hrPatch.hasBonus = row.hasBonus;
           }
           if (Object.keys(hrPatch).length > 0) await api.updateEmployeeHr(saved.id, hrPatch, actor.pn);
         } catch (e) {
@@ -760,9 +742,6 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       role: next.role,
       iban: next.iban,
       pensionEnrolled: next.pensionEnrolled,
-      hasFixedSalary: next.hasFixedSalary,
-      hasPerVisit: next.hasPerVisit,
-      hasBonus: next.hasBonus,
       status: emp.status ?? 'active',
       active: emp.active,
       mustChangePassword: emp.mustChangePassword,
@@ -774,9 +753,6 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       const savedHr = await api.updateEmployeeHr(emp.id, {
           iban: next.iban,
           pensionEnrolled: next.pensionEnrolled,
-          hasFixedSalary: next.hasFixedSalary,
-          hasPerVisit: next.hasPerVisit,
-          hasBonus: next.hasBonus,
         }, actor.pn);
       upsertEmployee(savedHr ?? savedProfile ?? updated);
       notify('ok', 'შენახულია');
@@ -937,32 +913,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
 
       {tab === 'comp' && (
         <div className="space-y-4 max-w-4xl">
-          <Card className="p-5 space-y-3">
-            <div className="text-sm font-medium text-slate-700">კომპენსაციის ტიპი</div>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={profileDraft.hasFixedSalary}
-                disabled={!canSetSalary}
-                onChange={e => setProfileDraft(prev => ({ ...prev, hasFixedSalary: e.target.checked }))} />
-              ფიქსირებული ხელფასი
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={profileDraft.hasPerVisit}
-                disabled={!canSetSalary}
-                onChange={e => setProfileDraft(prev => ({ ...prev, hasPerVisit: e.target.checked }))} />
-              ვიზიტზე დაფუძნებული
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={profileDraft.hasBonus}
-                disabled={!canSetSalary}
-                onChange={e => setProfileDraft(prev => ({ ...prev, hasBonus: e.target.checked }))} />
-              ბონუსი
-            </label>
-            {canSetSalary && (
-              <div className="flex justify-end pt-2">
-                <Button onClick={() => saveProfile()} disabled={saving}>{saving ? 'ინახება...' : 'შენახვა'}</Button>
-              </div>
-            )}
-          </Card>
+          <p className="text-sm text-slate-500">დარიცხული = ფიქსირებული (ქვემოთ) + გამომუშავება რეპორტიდან + თვის ბონუსი („ფინანსები → ბონუსები“).</p>
 
           <Card>
             <div className="flex items-center justify-between p-4 border-b border-slate-200">
@@ -1069,11 +1020,9 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       {salaryModal && (
         <FixedSalaryModal onClose={() => setSalaryModal(false)} onSave={async (data) => {
           try {
-            const saved = await api.addFixedSalaryVersion({ employeeId: emp.id, ...data }, actor.pn);
+            await api.addFixedSalaryVersion({ employeeId: emp.id, ...data }, actor.pn);
             const hist = await api.getFixedSalaryHistory(emp.id);
             setFsv(hist);
-            if (saved) upsertEmployee(saved);
-            setProfileDraft(prev => ({ ...prev, hasFixedSalary: true }));
             notify('ok', 'დამატებულია');
             setSalaryModal(false);
           } catch (e) {
@@ -1236,18 +1185,6 @@ function EmployeeFormModal({
             <input type="checkbox" checked={form.pensionEnrolled} onChange={e => update('pensionEnrolled', e.target.checked)} />
             საპენსიოში ჩართულობა
           </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.hasFixedSalary} disabled={!canSetFixedSalary(actor.role)} onChange={e => update('hasFixedSalary', e.target.checked)} />
-            ფიქსირებული ხელფასი
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.hasPerVisit} onChange={e => update('hasPerVisit', e.target.checked)} />
-            ვიზიტზე დაფუძნებული
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.hasBonus} disabled={!canSetFixedSalary(actor.role)} onChange={e => update('hasBonus', e.target.checked)} />
-            ბონუსი
-          </label>
         </div>
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="secondary" onClick={onClose} disabled={busy}>გაუქმება</Button>
@@ -1368,20 +1305,20 @@ function EmploymentPeriodModal({
 }
 
 function FixedSalaryModal({ onClose, onSave }: { onClose: () => void; onSave: (d: { amount: number; validFrom: string; comment: string }) => Promise<void> }) {
-  const [amount, setAmount] = useState(0);
+  const [amount, setAmount] = useState('');
   const [validFrom, setValidFrom] = useState(todayIso());
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   return (
     <Modal title="ახალი ფიქსირებული ხელფასი" onClose={onClose}>
       <div className="space-y-3">
-        <Field label="თანხა"><Input type="number" min={0} step="0.01" value={amount || ''} onChange={e => setAmount(+e.target.value)} /></Field>
+        <Field label="თანხა თვეში, ₾ (0 — ფიქსირებული წყდება)"><Input type="number" min={0} step="0.01" value={amount} onChange={e => setAmount(e.target.value)} /></Field>
         <Field label="ძალაშია თარიღიდან"><DatePicker value={validFrom} onChange={setValidFrom} /></Field>
         <Field label="კომენტარი *"><Input value={comment} onChange={e => setComment(e.target.value)} placeholder="სავალდებულო" /></Field>
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="secondary" onClick={onClose} disabled={busy}>გაუქმება</Button>
-          <Button disabled={busy || !comment.trim() || amount <= 0}
-            onClick={async () => { setBusy(true); await onSave({ amount, validFrom, comment: comment.trim() }); setBusy(false); }}>
+          <Button disabled={busy || !comment.trim() || amount === '' || Number(amount) < 0}
+            onClick={async () => { setBusy(true); await onSave({ amount: Number(amount), validFrom, comment: comment.trim() }); setBusy(false); }}>
             შენახვა
           </Button>
         </div>

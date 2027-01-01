@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
+import type { Bonus, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
 
 // ---------- auth ----------
 
@@ -142,9 +142,6 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
     iban: (r.iban as string | null) ?? null,
     pendingRole: ((r.pending_role as Role | null) ?? null),
     statusChangeEffective: (r.status_change_effective as string | null) ?? null,
-    hasFixedSalary: !!r.has_fixed_salary,
-    hasPerVisit: r.has_per_visit === undefined ? true : !!r.has_per_visit,
-    hasBonus: !!r.has_bonus,
   };
 }
 
@@ -535,9 +532,6 @@ export async function createEmployee(e: Employee, actorPn: string): Promise<Empl
     account_status: e.accountStatus ?? 'active',
     pension_enrolled: !!e.pensionEnrolled,
     iban: e.iban || null,
-    has_fixed_salary: !!e.hasFixedSalary,
-    has_per_visit: e.hasPerVisit !== false,
-    has_bonus: !!e.hasBonus,
   }).select().maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('თანამშრომელი ვერ შეიქმნა');
@@ -878,9 +872,6 @@ export async function updateEmployeeHr(id: string, patch: {
   iban?: string | null;
   pendingRole?: Role | null;
   statusChangeEffective?: string | null;
-  hasFixedSalary?: boolean;
-  hasPerVisit?: boolean;
-  hasBonus?: boolean;
 }, actorPn: string): Promise<Employee | null> {
   const row: Record<string, unknown> = {};
   if ('hireDate' in patch) row.hire_date = patch.hireDate ?? null;
@@ -890,9 +881,6 @@ export async function updateEmployeeHr(id: string, patch: {
   if ('iban' in patch) row.iban = patch.iban ?? null;
   if ('pendingRole' in patch) row.pending_role = patch.pendingRole ?? null;
   if ('statusChangeEffective' in patch) row.status_change_effective = patch.statusChangeEffective ?? null;
-  if ('hasFixedSalary' in patch) row.has_fixed_salary = !!patch.hasFixedSalary;
-  if ('hasPerVisit' in patch) row.has_per_visit = !!patch.hasPerVisit;
-  if ('hasBonus' in patch) row.has_bonus = !!patch.hasBonus;
   const { data, error } = await supabase.from('employees').update(row).eq('id', id).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update_hr', entity: 'employees', entityId: id, newValue: row });
@@ -916,18 +904,19 @@ export async function getFixedSalaryHistory(employeeId: string): Promise<FixedSa
   const { data, error } = await supabase.from('employee_fixed_salary_versions')
     .select('*').eq('employee_id', employeeId).order('valid_from', { ascending: false });
   if (error) throw error;
-  return (data ?? []).map(mapFsv);
+  // იმავე დღეს გასწორებული თანხა ძველს ნულოვანი ვადით ხურავს; ასეთი ჩანაწერი არ მოქმედებდა
+  return (data ?? []).map(mapFsv).filter(v => !v.validTo || v.validTo >= v.validFrom);
 }
 
 export async function addFixedSalaryVersion(args: {
   employeeId: string; amount: number; validFrom: string; comment: string;
-}, actorPn: string): Promise<Employee | null> {
+}, actorPn: string): Promise<void> {
   const { data: current, error: eCur } = await supabase
     .from('employee_fixed_salary_versions')
     .select('*').eq('employee_id', args.employeeId).is('valid_to', null);
   if (eCur) throw eCur;
   for (const row of current ?? []) {
-    if (args.validFrom <= (row.valid_from as string)) throw new Error(`თარიღი მოქმედი ხელფასის დაწყებაზე (${row.valid_from}) გვიანი უნდა იყოს`);
+    if (args.validFrom < (row.valid_from as string)) throw new Error(`თარიღი მოქმედი ხელფასის დაწყებაზე (${row.valid_from}) ადრე ვერ იქნება`);
   }
   for (const row of current ?? []) {
     const { error: eUp } = await supabase.from('employee_fixed_salary_versions')
@@ -943,14 +932,39 @@ export async function addFixedSalaryVersion(args: {
     created_by: actor?.id ?? null,
   });
   if (error) throw error;
-  const { data: employee, error: employeeError } = await supabase.from('employees')
-    .update({ has_fixed_salary: true })
-    .eq('id', args.employeeId)
-    .select()
-    .maybeSingle();
-  if (employeeError) throw employeeError;
   await createAuditLog({ actorPn, action: 'add_fixed_salary', entity: 'employees', entityId: args.employeeId, newValue: args });
-  return employee ? mapEmployeeRow(employee) : null;
+}
+
+/** ფიქსირებული ხელფასი თვის ბოლო დღის მდგომარეობით: თანამშრომლის ID → თანხა. */
+export async function getFixedSalaries(year: number, month: number): Promise<Map<string, number>> {
+  const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const rows = await fetchAll((a, b) => supabase.from('employee_fixed_salary_versions').select('*')
+    .lte('valid_from', lastDay).or(`valid_to.is.null,valid_to.gte.${lastDay}`).order('valid_from').order('id').range(a, b));
+  return new Map(rows.map(r => [r.employee_id as string, Number(r.amount)]));
+}
+
+// ---------- bonuses ----------
+
+export async function getBonuses(year: number, month: number): Promise<Bonus[]> {
+  const rows = await fetchAll((a, b) => supabase.from('employee_bonuses').select('*')
+    .eq('year', year).eq('month', month).order('created_at').order('id').range(a, b));
+  return rows.map(r => ({
+    id: r.id as string, employeeId: r.employee_id as string, amount: Number(r.amount), comment: r.comment as string,
+    createdBy: r.created_by as string | null, createdAt: r.created_at as string,
+    cancelledBy: r.cancelled_by as string | null, cancelledAt: r.cancelled_at as string | null,
+  }));
+}
+
+export async function addBonus(year: number, month: number, b: Pick<Bonus, 'employeeId' | 'amount' | 'comment'>): Promise<void> {
+  if (!b.employeeId || !(b.amount > 0) || !b.comment.trim()) throw new Error('შეავსეთ თანამშრომელი, თანხა და მიზეზი');
+  const { error } = await supabase.from('employee_bonuses').insert({ year, month, employee_id: b.employeeId, amount: b.amount, comment: b.comment.trim() });
+  if (error) throw error;
+}
+
+export async function cancelBonus(id: string): Promise<void> {
+  const { data, error } = await supabase.from('employee_bonuses').update({ cancelled_at: new Date().toISOString() }).eq('id', id).select('id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('ვერ გაუქმდა: უფლება არ გაქვთ ან თვე დახურულია');
 }
 
 function mapEp(r: Record<string, unknown>): EmploymentPeriod {

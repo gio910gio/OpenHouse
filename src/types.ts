@@ -31,9 +31,6 @@ export interface Employee {
   iban?: string | null;
   pendingRole?: Role | null;
   statusChangeEffective?: string | null;
-  hasFixedSalary?: boolean;
-  hasPerVisit?: boolean;
-  hasBonus?: boolean;
 }
 
 export interface FixedSalaryVersion {
@@ -163,10 +160,24 @@ export interface PayrollEntry {
   year: number;
   month: number;
   employeePn: string;
+  fixed: number;
+  earned: number;
+  bonus: number;
   gross: number;
   pension: number;
   incomeTax: number;
   net: number;
   manual: boolean;
   comment: string;
+}
+
+export interface Bonus {
+  id: string;
+  employeeId: string;
+  amount: number;
+  comment: string;
+  createdBy: string | null;
+  createdAt: string;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
 }
