@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, KeyRound } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Upload, FileDown, AlertTriangle, KeyRound } from 'lucide-react';
 import * as api from '../lib/api';
 import { ALL_ROLES, ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, formatDateTime, includesFilter, parentsProblem, splitFullName, todayIso, ACTION_LABEL, ENTITY_LABEL } from '../lib/common';
 import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
@@ -734,10 +734,6 @@ export function Children() {
 
   const renderActions = (c: Child) => (
     <div className="flex items-center gap-1">
-      <button title="სრული პროფილი" className="p-1.5 rounded hover:bg-slate-100 text-slate-700"
-              onClick={(e) => { e.stopPropagation(); setViewing(c); }}>
-        <Eye size={14} />
-      </button>
       {canManage && (
         <button title="რედაქტირება" className="p-1.5 rounded hover:bg-slate-100 text-slate-700"
                 onClick={(e) => { e.stopPropagation(); openEdit(c); }}>
