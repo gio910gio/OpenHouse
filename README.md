@@ -13,7 +13,7 @@
 თანმიმდევრობა მნიშვნელოვანია: მიგრაციის შემდეგ აპის ძველი ვერსია მონაცემებს ვეღარ კითხულობს.
 
 1. Supabase → Authentication → Sign In / Providers: „Allow new users to sign up“ გამორთეთ.
-2. გაუშვით მიგრაციები რიგით: `20270101163915_auth_and_role_based_access.sql`, `20270101170000_manager_plan_by_child.sql`.
+2. გაუშვით მიგრაციები რიგით: `20270101163915_auth_and_role_based_access.sql`, `20270101175246_child_mother_father.sql`, `20270101182358_manager_plan_by_child.sql`, `20270101182430_leaver_access_until_next_month_end.sql`, `20270101182431_bonus_orders.sql`. (OpenHouse-ზე ყველა გაშვებულია, 01.01.2027.)
 3. გამოაქვეყნეთ სამივე ფუნქცია: `supabase functions deploy login admin-users civil-registry-person-lookup`.
 4. პირველი ადმინი: გაიგეთ მისი `id` ცხრილიდან `employees`, მერე Authentication → Users → Add user,
    ელფოსტა `<id>@login.openhouse.internal`, პაროლი თვითონ ადმინმა ჩაწეროს, „Auto Confirm User“ ჩართული. შემდეგ:
