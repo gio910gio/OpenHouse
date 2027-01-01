@@ -5,56 +5,18 @@ import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } 
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
 import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, KeyRound, RefreshCw, Loader2 } from 'lucide-react';
 import * as api from '../lib/api';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { ALL_ROLES, ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, formatDateTime, includesFilter, splitFullName, todayIso, ACTION_LABEL, ENTITY_LABEL } from '../lib/common';
+import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
+import { PasswordForm } from './PasswordForm';
 import { DatePicker, formatDateKa } from '../ui/DatePicker';
 import {
   parseChildrenExcel, applyChildrenUpsert, downloadChildrenTemplate,
   type ParsedChildRow, type ParseError,
 } from '../lib/excel';
 
-function effectiveName(e: { firstName?: string; lastName?: string; fullName?: string }): { first: string; last: string } {
-  if (e.firstName || e.lastName) return { first: e.firstName ?? '', last: e.lastName ?? '' };
-  return api.splitFullName(e.fullName ?? '');
-}
-import { PasswordForm } from './PasswordForm';
-
-type Toast = { kind: 'ok' | 'err'; text: string } | null;
-
-const VISIT_TIME_OPTIONS = ['1 სთ', '45 წთ', '40 წთ', '30 წთ'];
-
-function useActor() {
-  const { currentUserPn, employees } = useStore();
-  const user = employees.find(e => e.personalNumber === currentUserPn);
-  return { pn: currentUserPn ?? '', role: (user?.role ?? 'specialist') as Role };
-}
-
-function ToastBar({ toast }: { toast: Toast }) {
-  if (!toast) return null;
-  const cls = toast.kind === 'ok' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-red-50 border-red-300 text-red-800';
-  return (
-    <div className={`fixed bottom-4 right-4 z-[60] px-4 py-2 rounded-md border text-sm shadow-lg ${cls}`}>{toast.text}</div>
-  );
-}
-
-const includesFilter = (value: unknown, filter: string) => {
-  const needle = filter.trim().toLowerCase();
-  if (!needle) return true;
-  return String(value ?? '').toLowerCase().includes(needle);
-};
-
-const ROLE_LABEL_KA: Record<Role, string> = {
-  specialist: 'სპეციალისტი',
-  manager: 'მენეჯერი',
-  director: 'დირექტორი',
-  administrator: 'ადმინისტრატორი',
-  admin: 'ადმინი',
-};
-
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** ფილტრები ცხრილის თავშია, ამიტომ ცარიელ შედეგზე ცხრილი არ ქრება. */
+function EmptyRow({ cols }: { cols: number }) {
+  return <tr><td colSpan={cols} className="px-4 py-10 text-center text-sm text-slate-400">მონაცემები არ მოიძებნა</td></tr>;
 }
 
 type EmployeeTableFilters = {
@@ -64,7 +26,7 @@ type EmployeeTableFilters = {
   email: string;
   phone: string;
   role: '' | Role;
-  status: '' | 'active' | 'inactive' | 'blocked';
+  status: '' | 'active' | 'inactive';
   lastLoginAt: string;
 };
 
@@ -83,15 +45,13 @@ export function Employees() {
     lastLoginAt: '',
   });
   const [pageSize, setPageSize] = useState(10);
-  const [page, setPage] = useState(1);
+  const [pageWanted, setPage] = useState(1);
   const [sortBy, setSortBy] = useState<'personalNumber' | 'firstName' | 'lastName' | 'email' | 'role' | 'status' | 'lastLoginAt'>('personalNumber');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [codeTarget, setCodeTarget] = useState<Employee | null>(null);
   const [issuedPassword, setIssuedPassword] = useState<string | null>(null);
-  const [toast, setToast] = useState<Toast>(null);
-
-  const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
+  const { toast, notify } = useToast();
 
   const setFilter = <K extends keyof EmployeeTableFilters>(key: K, value: EmployeeTableFilters[K]) => {
     setFilters(prev => ({ ...prev, [key]: value }));
@@ -130,6 +90,8 @@ export function Employees() {
     });
     rows = [...rows].sort((a, b) => {
       const pick = (e: typeof a): string => {
+        if (sortBy === 'status') return isAccessDisabled(e) ? '1' : '0';
+        if (sortBy === 'role') return ROLE_LABEL[e.role];
         if (sortBy === 'firstName') return effectiveName(e).first;
         if (sortBy === 'lastName') return effectiveName(e).last;
         return String((e as unknown as Record<string, unknown>)[sortBy] ?? '');
@@ -144,6 +106,7 @@ export function Employees() {
   })();
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const page = Math.min(pageWanted, totalPages); // ფილტრის ან წაშლის შემდეგ ცარიელ გვერდზე არ რჩება
   const current = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const toggleSort = (key: typeof sortBy) => {
@@ -166,7 +129,7 @@ export function Employees() {
       });
       notify('ok', nextManualDisabled ? 'წვდომა ხელით გამორთულია' : 'ხელით გამორთვა მოხსნილია');
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+      notify('err', errorText(err));
     } finally { setBusyId(null); }
   };
 
@@ -177,7 +140,7 @@ export function Employees() {
       setIssuedPassword(await api.issueTemporaryPassword(codeTarget.id));
       upsertEmployee({ ...codeTarget, mustChangePassword: true });
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+      notify('err', errorText(err));
     } finally { setBusyId(null); }
   };
   const closePasswordModal = () => { setCodeTarget(null); setIssuedPassword(null); };
@@ -189,7 +152,6 @@ export function Employees() {
       <PageHeader title="მომხმარებლების მართვა" />
 
       <Card>
-        {filtered.length === 0 ? <Empty text="მონაცემები არ მოიძებნა" /> : (
           <Table>
             <thead>
               <tr>
@@ -228,8 +190,8 @@ export function Employees() {
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('role')}>როლი{sortIcon('role')}</span>
                     <Select value={filters.role} onChange={e => setFilter('role', e.target.value as Role | '')} className="h-8 text-xs">
                       <option value="">ყველა</option>
-                      {(['specialist','administrator','manager','director','admin'] as Role[]).map(r => (
-                        <option key={r} value={r}>{ROLE_LABEL_KA[r]}</option>
+                      {ALL_ROLES.map(r => (
+                        <option key={r} value={r}>{ROLE_LABEL[r]}</option>
                       ))}
                     </Select>
                   </div>
@@ -256,6 +218,8 @@ export function Employees() {
             <tbody>
               {current.map(e => {
                 const accessDisabled = isAccessDisabled(e);
+                const isSelf = e.personalNumber === actor.pn;
+                const locked = busyId === e.id || isSelf || !canManageEmployee(actor.role, e);
                 const reasons = accessReasons(e);
                 const eff = effectiveName(e);
                 return (
@@ -265,7 +229,7 @@ export function Employees() {
                     <Td>{e.lastName || eff.last || '—'}</Td>
                     <Td className="text-slate-700">{e.email || '—'}</Td>
                     <Td className="text-slate-700">{e.phone || '—'}</Td>
-                    <Td><Badge tone="teal">{ROLE_LABEL_KA[e.role]}</Badge></Td>
+                    <Td><Badge tone="teal">{ROLE_LABEL[e.role]}</Badge></Td>
                     <Td>
                       <div className="space-y-1">
                         <Badge tone={accessDisabled ? 'red' : 'green'}>{accessDisabled ? 'გამორთული' : 'ჩართული'}</Badge>
@@ -283,8 +247,8 @@ export function Employees() {
                           type="button"
                           role="switch"
                           aria-checked={!e.manualDisabled}
-                          disabled={busyId === e.id}
-                          title={e.manualDisabled ? 'ხელით ჩართვა' : 'ხელით გამორთვა'}
+                          disabled={locked}
+                          title={isSelf ? 'საკუთარ წვდომას ვერ გამორთავთ' : e.manualDisabled ? 'წვდომის ჩართვა' : 'წვდომის გამორთვა'}
                           onClick={() => toggleManualAccess(e)}
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50 ${
                             e.manualDisabled ? 'bg-slate-300' : 'bg-teal-700'
@@ -298,8 +262,8 @@ export function Employees() {
                         </button>
                         <button
                           type="button"
-                          title="ერთჯერადი კოდის გაგზავნა"
-                          disabled={busyId === e.id}
+                          title={isSelf ? 'საკუთარი პაროლი იცვლება პარამეტრებიდან' : 'დროებითი პაროლის შექმნა'}
+                          disabled={locked}
                           onClick={() => setCodeTarget(e)}
                           className="p-1.5 rounded hover:bg-slate-100 text-slate-700 disabled:opacity-50"
                         >
@@ -310,9 +274,9 @@ export function Employees() {
                   </tr>
                 );
               })}
+              {current.length === 0 && <EmptyRow cols={9} />}
             </tbody>
           </Table>
-        )}
         {filtered.length > 0 && (
           <div className="flex items-center justify-between px-4 py-3 text-sm text-slate-600">
             <div className="flex items-center gap-3">
@@ -325,9 +289,9 @@ export function Employees() {
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="secondary" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>უკან</Button>
+              <Button variant="secondary" onClick={() => setPage(Math.max(1, page - 1))} disabled={page === 1}>უკან</Button>
               <span>გვერდი {page} / {totalPages}</span>
-              <Button variant="secondary" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>შემდეგი</Button>
+              <Button variant="secondary" onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page === totalPages}>შემდეგი</Button>
             </div>
           </div>
         )}
@@ -375,24 +339,11 @@ type ChildTableFilters = {
 };
 type ChildStatus = 'active' | 'passive' | 'suspended';
 
-function computeChildStatus(c: Child): ChildStatus {
-  if (c.computedStatus === 'active' || c.computedStatus === 'passive' || c.computedStatus === 'suspended') {
-    return c.computedStatus;
-  }
-  return 'suspended';
-}
+const computeChildStatus = (c: Child): ChildStatus => c.computedStatus ?? 'suspended';
 function childAge(birthDate?: string): number | null {
-  if (!birthDate) return null;
-  const dt = new Date(birthDate);
-  if (isNaN(dt.getTime())) return null;
-  const diff = Date.now() - dt.getTime();
-  return Math.floor(diff / (365.25 * 24 * 3600 * 1000));
-}
-function daysSince(d?: string | null): number | null {
-  if (!d) return null;
-  const dt = new Date(d);
-  if (isNaN(dt.getTime())) return null;
-  return Math.floor((Date.now() - dt.getTime()) / (24 * 3600 * 1000));
+  if (!birthDate || birthDate > todayIso()) return null;
+  const today = todayIso();
+  return Number(today.slice(0, 4)) - Number(birthDate.slice(0, 4)) - (today.slice(5) < birthDate.slice(5, 10) ? 1 : 0);
 }
 function formatVisitMonth(value?: string | null): string {
   if (!value) return '';
@@ -418,7 +369,7 @@ function childName(c: Child): { first: string; last: string; full: string } {
   const first = c.firstName ?? '';
   const last = c.lastName ?? '';
   if (first || last) return { first, last, full: `${first} ${last}`.trim() };
-  const sp = api.splitFullName(c.fullName ?? '');
+  const sp = splitFullName(c.fullName ?? '');
   return { first: sp.first, last: sp.last, full: c.fullName ?? '' };
 }
 function statusBadge(s: ChildStatus): React.ReactNode {
@@ -447,7 +398,7 @@ function ChildrenExcelModal({
   existing, onApply, onClose,
 }: {
   existing: Child[];
-  onApply: (merged: Child[], parsed: ParsedChildRow[], added: number, updated: number) => Promise<void> | void;
+  onApply: (rows: ParsedChildRow[]) => Promise<void>;
   onClose: () => void;
 }) {
   const [fileName, setFileName] = useState('');
@@ -466,36 +417,36 @@ function ChildrenExcelModal({
     setErrors([]);
     setParsed([]);
     try {
-      const r = await parseChildrenExcel(file);
+      const r = await parseChildrenExcel(file, existingPns);
       setParsed(r.rows);
       setErrors(r.errors);
     } catch (e) {
-      setErrors([{ row: 0, message: e instanceof Error ? e.message : 'ფაილის წაკითხვის შეცდომა' }]);
+      setErrors([{ row: 0, message: errorText(e) }]);
     } finally {
       setParsing(false);
     }
   };
 
-  const apply = () => {
+  const apply = async () => {
     setBusy(true);
-    void (async () => {
-      const { merged, added, updated } = applyChildrenUpsert(existing, parsed);
-      try {
-        await onApply(merged, parsed, added, updated);
-      } finally {
-        setBusy(false);
-      }
-    })();
+    try {
+      await onApply(parsed);
+    } catch (e) {
+      setErrors([{ row: 0, message: errorText(e) }]);
+      setParsed([]);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <Modal title="Excel ატვირთვა — ბავშვები (UPSERT)" onClose={onClose}>
+    <Modal title="Excel ატვირთვა — ბავშვები" onClose={busy ? () => undefined : onClose}>
       <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
         <div className="bg-slate-50 border border-slate-200 rounded-md p-3 text-xs text-slate-700 leading-relaxed">
-          <div className="font-medium mb-1">UPSERT წესი:</div>
+          <div className="font-medium mb-1">წესი:</div>
           <ul className="list-disc list-inside space-y-0.5">
-            <li>შედარება <span className="font-mono">personal_number</span>-ით</li>
-            <li>ახალი → ემატება, არსებული → ნახლდება</li>
+            <li>ბავშვი პირადი ნომრით იძებნება</li>
+            <li>ახალი → ემატება, არსებული → ახლდება</li>
             <li><strong>ცარიელი უჯრები იგნორდება</strong> — ძველი მონაცემი რჩება</li>
             <li>ძველი ჩანაწერები არ იშლება Excel-ში არყოფნისთვის</li>
           </ul>
@@ -508,7 +459,7 @@ function ChildrenExcelModal({
           <label className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 cursor-pointer">
             <Upload size={14} /> ფაილის არჩევა
             <input type="file" accept=".xlsx,.xls,.csv" className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) onFile(f); }} />
+              onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
           </label>
           {fileName && <span className="text-xs text-slate-600 self-center">{fileName}</span>}
         </div>
@@ -541,7 +492,7 @@ function ChildrenExcelModal({
                   <tbody>
                     {errors.map((e, i) => (
                       <tr key={i} className="border-b border-red-100 last:border-0">
-                        <td className="px-3 py-1 font-mono text-red-700 w-16">row {e.row}</td>
+                        <td className="px-3 py-1 font-mono text-red-700 w-20">{e.row ? `სტრ. ${e.row}` : '—'}</td>
                         <td className="px-3 py-1 text-red-700">{e.message}</td>
                       </tr>
                     ))}
@@ -600,7 +551,7 @@ function ChildrenExcelModal({
 
 export function Children() {
   const t = useT();
-  const { children, loadBasics, upsertChild, setChildren } = useStore();
+  const { children, refreshPeople, upsertChild } = useStore();
   const actor = useActor();
 
   const [filters, setFilters] = useState<ChildTableFilters>({
@@ -613,7 +564,7 @@ export function Children() {
     status: '',
   });
   const [pageSize, setPageSize] = useState(10);
-  const [page, setPage] = useState(1);
+  const [pageWanted, setPage] = useState(1);
   const [sortBy, setSortBy] = useState<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone' | 'parentName' | 'lastVisitMonth' | 'status'>('personalNumber');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
@@ -621,15 +572,13 @@ export function Children() {
   const [viewing, setViewing] = useState<Child | null>(null);
   const [errors, setErrors] = useState<ChildErrors>({});
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<Toast>(null);
+  const { toast, notify } = useToast();
   const [deleteTarget, setDeleteTarget] = useState<Child | null>(null);
   const [excelOpen, setExcelOpen] = useState(false);
   const [personLookupState, setPersonLookupState] = useState<PersonLookupState>('idle');
   const [personLookupMessage, setPersonLookupMessage] = useState('');
   const [autoLookupEnabled, setAutoLookupEnabled] = useState(false);
   const lookupRequestId = useRef(0);
-
-  const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
   const canManage = api.canManageReference(actor.role);
   const canDelete = api.canDelete(actor.role);
@@ -641,7 +590,7 @@ export function Children() {
   const filtered = (() => {
     let rows = children.filter(c => {
       const nm = childName(c);
-      const lastVisit = c.lastVisitMonth ?? c.lastVisitDate ?? '';
+      const lastVisit = c.lastVisitMonth ?? '';
       if (!includesFilter(c.personalNumber, filters.personalNumber)) return false;
       if (!includesFilter(nm.first, filters.firstName)) return false;
       if (!includesFilter(nm.last, filters.lastName)) return false;
@@ -656,7 +605,7 @@ export function Children() {
         if (sortBy === 'firstName') return childName(c).first.toLowerCase();
         if (sortBy === 'lastName') return childName(c).last.toLowerCase();
         if (sortBy === 'status') return computeChildStatus(c);
-        if (sortBy === 'lastVisitMonth') return c.lastVisitMonth ?? c.lastVisitDate ?? '';
+        if (sortBy === 'lastVisitMonth') return c.lastVisitMonth ?? '';
         if (sortBy === 'birthDate') return c.birthDate ?? '';
         if (sortBy === 'phone') return c.phone ?? '';
         if (sortBy === 'parentName') return c.parentName ?? '';
@@ -672,6 +621,7 @@ export function Children() {
   })();
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const page = Math.min(pageWanted, totalPages); // ფილტრის ან წაშლის შემდეგ ცარიელ გვერდზე არ რჩება
   const current = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const toggleSort = (key: typeof sortBy) => {
@@ -688,7 +638,7 @@ export function Children() {
       id: '', personalNumber: '', fullName: '',
       firstName: '', lastName: '', birthDate: '',
       parentName: '', phone: '+995 ', email: '', address: '', note: '',
-      lastVisitDate: null, lastVisitMonth: null, isForeigner: false,
+      lastVisitMonth: null, isForeigner: false,
       computedStatus: 'suspended', active: false, _new: true,
     });
   };
@@ -720,12 +670,6 @@ export function Children() {
       setPersonLookupMessage('');
       return;
     }
-    if (!isSupabaseConfigured) {
-      setPersonLookupState('error');
-      setPersonLookupMessage('RS.GE რეესტრის ძებნა არ არის კონფიგურირებული. სახელი და გვარი შეიყვანეთ ხელით.');
-      return;
-    }
-
     const requestId = ++lookupRequestId.current;
     setPersonLookupState('loading');
     setPersonLookupMessage('მიმდინარეობს RS.GE რეესტრში ძებნა...');
@@ -790,9 +734,10 @@ export function Children() {
     if (d.birthDate) {
       const dt = new Date(d.birthDate);
       if (isNaN(dt.getTime())) errs.birthDate = 'არასწორი ფორმატი';
+      else if (d.birthDate > todayIso()) errs.birthDate = 'მომავლის თარიღი არ შეიძლება';
     }
-    if (d.phone && d.phone.trim()) {
-      const digits = d.phone.replace(/\D/g, '');
+    if (cleanPhone(d.phone)) {
+      const digits = (d.phone ?? '').replace(/\D/g, '');
       if (digits.length < 12 || digits.length > 13) errs.phone = 'ფორმატი: +995 5XX XX XX XX';
     }
     if (d.email && d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) {
@@ -815,22 +760,12 @@ export function Children() {
         computedStatus: computeChildStatus(editing),
         active: computeChildStatus(editing) === 'active',
       };
-      if (isSupabaseConfigured) {
-        try {
-          const saved = editing._new
-            ? await api.createChild(payload, actor.pn)
-            : await api.updateChild(payload, actor.pn);
-          upsertChild(saved ?? payload);
-        } catch (e) {
-          notify('err', e instanceof Error ? e.message : 'შეცდომა');
-          setBusy(false);
-          return;
-        }
-      } else {
-        upsertChild({ ...payload, id: payload.id || `c_${Date.now()}` });
-      }
+      const saved = editing._new ? await api.createChild(payload, actor.pn) : await api.updateChild(payload, actor.pn);
+      upsertChild(saved ?? payload);
       notify('ok', 'შენახულია');
       closeEditor();
+    } catch (e) {
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
@@ -838,24 +773,16 @@ export function Children() {
     if (!deleteTarget) return;
     setBusy(true);
     try {
-      if (isSupabaseConfigured) {
-        await api.deleteChild(deleteTarget, actor.pn);
-        await loadBasics();
-      } else {
-        upsertChild({ ...deleteTarget, active: false, computedStatus: 'suspended' });
-      }
+      await api.deleteChild(deleteTarget, actor.pn);
+      await refreshPeople();
       notify('ok', 'წაშლილია');
       setDeleteTarget(null);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
   const openDelete = async (c: Child) => {
-    if (!isSupabaseConfigured) {
-      setDeleteTarget(c);
-      return;
-    }
     try {
       const guard = await api.canDeleteChild(c.personalNumber);
       if (!guard.ok) {
@@ -864,7 +791,7 @@ export function Children() {
       }
       setDeleteTarget(c);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     }
   };
 
@@ -892,11 +819,9 @@ export function Children() {
   );
 
   const lastVisitCell = (c: Child) => {
-    const value = c.lastVisitMonth ?? c.lastVisitDate;
+    const value = c.lastVisitMonth;
     if (!value) return <span className="text-slate-400">—</span>;
-    const d = daysSince(value);
-    const stale = d !== null && d > 30;
-    return <span className={`text-xs ${stale ? 'text-orange-600 font-medium' : ''}`}>{formatVisitMonth(value)}</span>;
+    return <span className="text-xs">{formatVisitMonth(value)}</span>;
   };
 
   return (
@@ -911,8 +836,6 @@ export function Children() {
       ) : undefined} />
 
       <Card>
-        {filtered.length === 0 ? <Empty text={t('no_data')} /> : (
-          <>
             {/* Desktop / tablet: table */}
             <div className="hidden md:block">
               <Table>
@@ -977,7 +900,7 @@ export function Children() {
                           onClick={() => setViewing(c)}>
                         <Td className="font-mono text-xs">
                           {c.personalNumber}
-                          {c.isForeigner && <span className="ml-2 text-[10px] text-amber-700 bg-amber-50 px-1 rounded">FOREIGN</span>}
+                          {c.isForeigner && <span className="ml-2 text-[10px] text-amber-700 bg-amber-50 px-1 rounded">უცხოელი</span>}
                         </Td>
                         <Td>{nm.first || '—'}</Td>
                         <Td>{nm.last || '—'}</Td>
@@ -989,6 +912,7 @@ export function Children() {
                       </tr>
                     );
                   })}
+                  {current.length === 0 && <EmptyRow cols={8} />}
                 </tbody>
               </Table>
             </div>
@@ -1018,9 +942,8 @@ export function Children() {
                   </div>
                 );
               })}
+              {current.length === 0 && <Empty text={t('no_data')} />}
             </div>
-          </>
-        )}
         {filtered.length > 0 && (
           <div className="flex items-center justify-between px-4 py-3 text-sm text-slate-600 border-t border-slate-100">
             <div className="flex items-center gap-3">
@@ -1033,9 +956,9 @@ export function Children() {
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="secondary" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>უკან</Button>
+              <Button variant="secondary" onClick={() => setPage(Math.max(1, page - 1))} disabled={page === 1}>უკან</Button>
               <span>გვერდი {page} / {totalPages}</span>
-              <Button variant="secondary" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>შემდეგი</Button>
+              <Button variant="secondary" onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page === totalPages}>შემდეგი</Button>
             </div>
           </div>
         )}
@@ -1211,17 +1134,6 @@ export function Children() {
                 </div>
               )}
 
-              <div className="flex flex-wrap gap-2 pt-2 text-sm border-t border-slate-100">
-                <a className="text-teal-700 hover:underline" href={`/children/${viewing.id}/visit-history`}
-                   onClick={(e) => { e.preventDefault(); notify('ok', 'ვიზიტების ისტორია — მალე ხელმისაწვდომი'); }}>
-                  → ვიზიტების ისტორია
-                </a>
-                <a className="text-teal-700 hover:underline" href={`/children/${viewing.id}/balance`}
-                   onClick={(e) => { e.preventDefault(); notify('ok', 'ბალანსი — მალე ხელმისაწვდომი'); }}>
-                  → ბალანსი (კერძო/საგარანტიო)
-                </a>
-              </div>
-
               <div className="flex gap-2 pt-2 justify-end">
                 <Button variant="secondary" onClick={() => setViewing(null)}>{t('close')}</Button>
                 {canManage && (
@@ -1256,22 +1168,27 @@ export function Children() {
         <ChildrenExcelModal
           existing={children}
           onClose={() => setExcelOpen(false)}
-          onApply={async (merged, parsed, added, updated) => {
-            if (isSupabaseConfigured) {
-              const byPn = new Map(children.map(c => [c.personalNumber, c]));
-              const mergedByPn = new Map(merged.map(c => [c.personalNumber, c]));
-              for (const row of parsed) {
-                const next = mergedByPn.get(row.personalNumber);
-                if (!next) continue;
-                if (byPn.has(row.personalNumber)) await api.updateChild(next, actor.pn);
-                else await api.createChild(next, actor.pn);
+          onApply={async rows => {
+            const known = new Set(children.map(c => c.personalNumber));
+            const { merged, added, updated } = applyChildrenUpsert(children, rows);
+            const byPn = new Map(merged.map(c => [c.personalNumber, c]));
+            let done = 0;
+            try {
+              for (const row of rows) {
+                const next = byPn.get(row.personalNumber)!;
+                try {
+                  if (known.has(row.personalNumber)) await api.updateChild(next, actor.pn);
+                  else await api.createChild(next, actor.pn);
+                } catch (e) {
+                  throw new Error(`სტრიქონი ${row.rowNumber}: ${errorText(e)}. მანამდე შენახულია ${done} ჩანაწერი, დანარჩენი არ ატვირთულა.`);
+                }
+                done++;
               }
-              await loadBasics();
-            } else {
-              setChildren(merged);
+            } finally {
+              if (done) await refreshPeople();
             }
             setExcelOpen(false);
-            notify('ok', `Excel ატვირთვა: + დამატებული ${added} · განახლებული ${updated}`);
+            notify('ok', `Excel ატვირთვა: დამატებული ${added} · განახლებული ${updated}`);
           }}
         />
       )}
@@ -1289,15 +1206,7 @@ export function ReferenceData() {
   const data = tab === 'programs' ? programs : tab === 'funders' ? funders : tab === 'statuses' ? statuses : visitTimes;
   const [editing, setEditing] = useState<(RefItem & { _new?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<Toast>(null);
-  const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
-  const storeRefKind = (kind: api.RefKind) => kind === 'visit_times' ? 'visitTimes' : kind;
-  const loadRefKind = (kind: api.RefKind) => {
-    if (kind === 'programs') return api.getPrograms();
-    if (kind === 'funders') return api.getFunders();
-    if (kind === 'statuses') return api.getStatuses();
-    return api.getVisitTimes();
-  };
+  const { toast, notify } = useToast();  const storeRefKind = (kind: api.RefKind) => kind === 'visit_times' ? 'visitTimes' : kind;
 
   const canManage = api.canManageReference(actor.role);
   const canApprove = api.canApprove(actor.role);
@@ -1313,7 +1222,7 @@ export function ReferenceData() {
       notify('ok', 'შენახულია');
       setEditing(null);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
@@ -1326,7 +1235,7 @@ export function ReferenceData() {
       notify('ok', 'დადასტურებულია');
       setEditing(null);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
@@ -1336,11 +1245,11 @@ export function ReferenceData() {
     setBusy(true);
     try {
       await api.deleteRef(tab, editing, actor.pn);
-      setRefs(storeRefKind(tab), await loadRefKind(tab));
+      setRefs(storeRefKind(tab), await api.getRefs(tab));
       notify('ok', 'წაშლილია');
       setEditing(null);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
@@ -1378,15 +1287,16 @@ export function ReferenceData() {
       {editing && (
         <Modal title={tab === 'visit_times' ? 'ვიზიტის დრო' : t(tab === 'programs' ? 'programs_tab' : tab === 'funders' ? 'funders_tab' : 'statuses_tab')} onClose={() => setEditing(null)}>
           <div className="space-y-3">
-            <Field label={t('code')}><Input value={editing.code} onChange={e => setEditing({ ...editing, code: e.target.value })} /></Field>
-            <Field label={t('name')}><Input value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} /></Field>
-            <Field label={t('state')}>
+            {!editing._new && <Field label={t('code')}><div className="font-mono text-sm text-slate-500">{editing.code}</div></Field>}
+            <Field label={tab === 'visit_times' ? 'ხანგრძლივობა (მაგ. 45 წთ)' : t('name')}><Input autoFocus className="w-full" aria-label="სახელი" value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} /></Field>
+            {!editing._new && <Field label={t('state')}>
               <Select value={editing.state} onChange={e => setEditing({ ...editing, state: e.target.value as RefItem['state'] })} disabled={actor.role === 'manager'}>
                 <option value="pending">{t('pending')}</option>
                 <option value="active">{t('active')}</option>
                 <option value="inactive">{t('inactive')}</option>
               </Select>
-            </Field>
+            </Field>}
+            {editing._new && !canApprove && <p className="text-xs text-slate-500">ახალ ჩანაწერს დირექტორი ან ადმინი ადასტურებს.</p>}
             <div className="flex gap-2 pt-2">
               <Button onClick={save} disabled={busy}>{busy ? 'იტვირთება...' : t('save')}</Button>
               {!editing._new && canApprove && editing.state === 'pending' && (
@@ -1407,12 +1317,12 @@ export function ReferenceData() {
 
 export function Tariffs() {
   const t = useT();
-  const { tariffs, employees, programs, funders, statuses, visitTimes, setTariffs } = useStore();
+  const { tariffs: allTariffs, employees, programs, funders, statuses, visitTimes, setTariffs } = useStore();
+  const tariffs = allTariffs.filter(x => !x.validTo);
   const actor = useActor();
   const [editing, setEditing] = useState<(Tariff & { _new?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<Toast>(null);
-  const [history, setHistory] = useState<Tariff[]>([]);
+  const { toast, notify } = useToast();
   const [filters, setFilters] = useState({
     personalNumber: '',
     firstName: '',
@@ -1425,14 +1335,13 @@ export function Tariffs() {
     validFrom: '',
     active: '',
   });
-  const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
-
   const canManage = api.canManageTariffs(actor.role);
   const programName = (code: string) => programs.find(p => p.code === code)?.name ?? code;
   const funderName = (code: string) => funders.find(p => p.code === code)?.name ?? code;
   const statusName = (code: string) => statuses.find(p => p.code === code)?.name ?? code;
-  const visitTimeOptions = (visitTimes.filter(x => x.state === 'active').length > 0 ? visitTimes.filter(x => x.state === 'active') : VISIT_TIME_OPTIONS.map(value => ({ id: value, code: value, name: value, state: 'active' as const })))
-    .map(x => x.name || x.code);
+  const visitTimeName = (code?: string | null) => visitTimes.find(p => p.code === code)?.name || code || '—';
+  // ახალში მხოლოდ აქტიური ჩანაწერები ჩანს; უკვე არჩეული ყოველთვის რჩება
+  const options = (list: RefItem[], selected?: string | null) => list.filter(x => x.state === 'active' || x.code === selected);
   const updateFilter = (key: keyof typeof filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
   const contains = (value: string | number | null | undefined, needle: string) =>
     String(value ?? '').toLowerCase().includes(needle.trim().toLowerCase());
@@ -1456,16 +1365,9 @@ export function Tariffs() {
     );
   });
 
-  useEffect(() => {
-    if (editing && !editing._new && editing.personalNumber && editing.programCode && editing.funderCode && editing.statusCode) {
-      api.getTariffHistory({
-        personalNumber: editing.personalNumber, programCode: editing.programCode,
-        funderCode: editing.funderCode, statusCode: editing.statusCode,
-      }).then(setHistory).catch(() => setHistory([]));
-    } else {
-      setHistory([]);
-    }
-  }, [editing?.id]);
+  const history = !editing || editing._new ? [] : allTariffs.filter(x =>
+    x.personalNumber === editing.personalNumber && x.programCode === editing.programCode &&
+    x.funderCode === editing.funderCode && x.statusCode === editing.statusCode && (!x.validTo || x.validTo > (x.validFrom ?? '')));
 
   const save = async () => {
     if (!editing) return;
@@ -1477,7 +1379,7 @@ export function Tariffs() {
       notify('ok', 'შენახულია');
       setEditing(null);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
@@ -1491,14 +1393,14 @@ export function Tariffs() {
       notify('ok', 'წაშლილია');
       setEditing(null);
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
     } finally { setBusy(false); }
   };
 
   return (
     <div>
       <PageHeader title={t('tariffs')} subtitle={t('tariffs_key_subtitle')} actions={canManage ? (
-        <Button onClick={() => setEditing({ id: '', personalNumber: '', programCode: '', funderCode: '', statusCode: '', visitTime: '', price: 0, active: true, validFrom: new Date().toISOString().slice(0,10), _new: true })}>
+        <Button onClick={() => setEditing({ id: '', personalNumber: '', programCode: '', funderCode: '', statusCode: '', visitTime: '', price: 0, active: true, validFrom: todayIso(), _new: true })}>
           <Plus size={16} /> {t('add')}
         </Button>) : undefined} />
       <Card>
@@ -1555,7 +1457,7 @@ export function Tariffs() {
                 <div>ვიზიტის დრო</div>
                 <Select value={filters.visitTime} onChange={e => updateFilter('visitTime', e.target.value)} className="w-full h-8 py-1 text-xs">
                   <option value="">ყველა</option>
-                  {visitTimeOptions.map(value => <option key={value} value={value}>{value}</option>)}
+                  {visitTimes.map(v => <option key={v.id} value={v.code}>{v.name || v.code}</option>)}
                 </Select>
               </div>
             </Th>
@@ -1594,7 +1496,7 @@ export function Tariffs() {
                   <Td>{programName(x.programCode)}</Td>
                   <Td>{funderName(x.funderCode)}</Td>
                   <Td>{statusName(x.statusCode)}</Td>
-                  <Td>{x.visitTime || '—'}</Td>
+                  <Td>{visitTimeName(x.visitTime)}</Td>
                   <Td className="font-medium">{Number(x.price || 0).toFixed(2)}</Td>
                   <Td className="text-xs">{formatDateKa(x.validFrom)}</Td>
                   <Td>{x.active ? <Badge tone="green">{t('active')}</Badge> : <Badge tone="slate">{t('inactive')}</Badge>}</Td>
@@ -1612,34 +1514,34 @@ export function Tariffs() {
       {editing && (
         <Modal title={t('tariffs')} onClose={() => setEditing(null)}>
           <div className="space-y-3">
-            <Field label={t('personal_number')}>
-              <Select value={editing.personalNumber} onChange={e => setEditing({ ...editing, personalNumber: e.target.value })}>
+            <Field label="თანამშრომელი">
+              <Select value={editing.personalNumber} disabled={!editing._new} onChange={e => setEditing({ ...editing, personalNumber: e.target.value })}>
                 <option value="">{t('dash_placeholder')}</option>
                 {employees.map(e => <option key={e.id} value={e.personalNumber}>{e.fullName}</option>)}
               </Select>
             </Field>
             <Field label={t('program')}>
-              <Select value={editing.programCode} onChange={e => setEditing({ ...editing, programCode: e.target.value })}>
-                <option value="">{t('dash_placeholder')}</option>{programs.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
+              <Select value={editing.programCode} disabled={!editing._new} onChange={e => setEditing({ ...editing, programCode: e.target.value })}>
+                <option value="">{t('dash_placeholder')}</option>{options(programs, editing.programCode).map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
               </Select>
             </Field>
             <Field label={t('funder')}>
-              <Select value={editing.funderCode} onChange={e => setEditing({ ...editing, funderCode: e.target.value })}>
-                <option value="">{t('dash_placeholder')}</option>{funders.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
+              <Select value={editing.funderCode} disabled={!editing._new} onChange={e => setEditing({ ...editing, funderCode: e.target.value })}>
+                <option value="">{t('dash_placeholder')}</option>{options(funders, editing.funderCode).map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
               </Select>
             </Field>
             <Field label={t('status')}>
-              <Select value={editing.statusCode} onChange={e => setEditing({ ...editing, statusCode: e.target.value })}>
-                <option value="">{t('dash_placeholder')}</option>{statuses.map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
+              <Select value={editing.statusCode} disabled={!editing._new} onChange={e => setEditing({ ...editing, statusCode: e.target.value })}>
+                <option value="">{t('dash_placeholder')}</option>{options(statuses, editing.statusCode).map(p => <option key={p.id} value={p.code}>{p.name}</option>)}
               </Select>
             </Field>
             <Field label="ვიზიტის დრო">
               <Select value={editing.visitTime ?? ''} onChange={e => setEditing({ ...editing, visitTime: e.target.value })}>
                 <option value="">{t('dash_placeholder')}</option>
-                {visitTimeOptions.map(value => <option key={value} value={value}>{value}</option>)}
+                {options(visitTimes, editing.visitTime).map(v => <option key={v.id} value={v.code}>{v.name || v.code}</option>)}
               </Select>
             </Field>
-            <Field label={t('price')}><Input type="number" value={editing.price} onChange={e => setEditing({ ...editing, price: +e.target.value })} /></Field>
+            <Field label={t('price')}><Input type="number" min={0} step="0.01" value={editing.price || ''} onChange={e => setEditing({ ...editing, price: +e.target.value })} /></Field>
             <Field label="ფასის ძალაში შესვლის თარიღი"><DatePicker value={editing.validFrom ?? ''} onChange={value => setEditing({ ...editing, validFrom: value })} /></Field>
             {!editing._new && history.length > 0 && (
               <div className="pt-2">
@@ -1706,7 +1608,7 @@ export function Settings() {
 
 export function AuditLog() {
   const t = useT();
-  const { audit } = useStore();
+  const { employees } = useStore();
   const [rows, setRows] = useState<api.AuditRow[] | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string>('');
@@ -1718,22 +1620,19 @@ export function AuditLog() {
       setRows(data);
       setStatus('ready');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'შეცდომა');
+      setError(errorText(e));
       setStatus('error');
-      // TODO: remove Zustand fallback once audit pipeline is fully on Supabase
-      setRows(null);
     }
   };
 
   useEffect(() => { load(); }, []);
 
-  const source: api.AuditRow[] = rows ?? audit.map(a => ({
-    id: a.id, actorPn: a.actorPn, action: a.action, entity: a.entity, entityId: a.entityId, details: a.details, createdAt: a.createdAt,
-  }));
+  const source = rows ?? [];
+  const actorName = (pn: string) => employees.find(e => e.personalNumber === pn)?.fullName || pn || 'სისტემა';
 
   return (
     <div>
-      <PageHeader title={t('audit_log')} actions={<Button variant="secondary" onClick={load}>{t('refresh') || 'განახლება'}</Button>} />
+      <PageHeader title={t('audit_log')} actions={<Button variant="secondary" onClick={load}>განახლება</Button>} />
       {status === 'error' && (
         <Card className="p-4 mb-3 border-red-200 bg-red-50 text-red-800 text-sm">მონაცემების ჩატვირთვა ვერ მოხერხდა: {error}</Card>
       )}
@@ -1746,10 +1645,10 @@ export function AuditLog() {
             <tbody>
               {source.map(a => (
                 <tr key={a.id}>
-                  <Td className="font-mono text-xs">{new Date(a.createdAt).toLocaleString()}</Td>
-                  <Td className="font-mono text-xs">{a.actorPn}</Td>
-                  <Td><Badge tone="blue">{a.action}</Badge></Td>
-                  <Td>{a.entity}</Td>
+                  <Td className="font-mono text-xs">{formatDateTime(a.createdAt)}</Td>
+                  <Td>{actorName(a.actorPn)}</Td>
+                  <Td><Badge tone="blue">{ACTION_LABEL[a.action] ?? a.action}</Badge></Td>
+                  <Td>{ENTITY_LABEL[a.entity] ?? a.entity}</Td>
                   <Td className="font-mono text-xs">{a.entityId}</Td>
                 </tr>
               ))}
@@ -1757,26 +1656,6 @@ export function AuditLog() {
           </Table>
         )}
       </Card>
-    </div>
-  );
-}
-
-export function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-lg" onClick={e => e.stopPropagation()}>
-        <div className="p-5 border-b font-medium text-slate-900 capitalize">{title}</div>
-        <div className="p-5">{children}</div>
-      </div>
-    </div>
-  );
-}
-
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <label className="block text-xs font-medium text-slate-600 mb-1">{label}</label>
-      {children}
     </div>
   );
 }

@@ -2,7 +2,6 @@ import { ReactNode, useState } from 'react';
 import {
   Baby,
   Banknote,
-  Bell,
   BookOpen,
   Calculator,
   CalendarDays,
@@ -13,6 +12,7 @@ import {
   FileStack,
   GitCompare,
   History,
+  KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -21,7 +21,6 @@ import {
   PiggyBank,
   Receipt,
   ScrollText,
-  Search,
   Settings,
   UserCog,
   Users,
@@ -31,10 +30,11 @@ import {
 import { useStore } from '../store';
 import { Lang, useLang, useT } from '../i18n';
 import type { Role } from '../types';
+import { ROLE_LABEL } from '../lib/common';
 
 export type NavKey =
   | 'dashboard' | 'employees' | 'children' | 'users' | 'reference' | 'tariffs'
-  | 'plans' | 'reports' | 'previous' | 'comparison' | 'discrepancies' | 'corrections'
+  | 'plans' | 'reports' | 'comparison' | 'discrepancies' | 'corrections'
   | 'closing' | 'monthly_general' | 'payroll' | 'my_payroll' | 'pension' | 'income_tax' | 'net_payout'
   | 'packages' | 'balances'
   | 'close_history' | 'audit' | 'files_history'
@@ -115,18 +115,6 @@ const GROUPS: Group[] = [
   },
 ];
 
-export function visibleKeysForRole(role: Role): NavKey[] {
-  return GROUPS.flatMap(group => group.items.filter(item => item.roles.includes(role)).map(item => item.key));
-}
-
-const roleLabels: Record<Role, string> = {
-  specialist: 'სპეციალისტი',
-  manager: 'მენეჯერი',
-  director: 'დირექტორი',
-  administrator: 'ადმინისტრატორი',
-  admin: 'ადმინი',
-};
-
 const georgianWeekdays = ['კვირა', 'ორშაბათი', 'სამშაბათი', 'ოთხშაბათი', 'ხუთშაბათი', 'პარასკევი', 'შაბათი'];
 const georgianMonths = [
   'იანვარი',
@@ -172,30 +160,26 @@ export function Layout({
 }) {
   const t = useT();
   const { lang, setLang } = useLang();
-  const { currentUserPn, employees, logout, notifications, markNotificationRead, previewRole } = useStore();
+  const { currentUserPn, employees, logout, previewRole } = useStore();
   const user = employees.find(employee => employee.personalNumber === currentUserPn);
   const effectiveRole: Role = previewRole;
   const visibleGroups = GROUPS
     .map(group => ({ ...group, items: group.items.filter(item => item.roles.includes(effectiveRole)) }))
     .filter(group => group.items.length > 0);
-  const unread = user
-    ? notifications.filter(notification => notification.recipientPn === user.personalNumber && !notification.read).length
-    : 0;
-
   const [open, setOpen] = useState(false);
-  const [showNotif, setShowNotif] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(getInitialOpenGroups);
 
   const navigate = (key: NavKey) => {
     onNavigate(key);
     setOpen(false);
+    setShowProfile(false);
   };
 
   const toggleGroup = (key: string) => {
     setOpenGroups(prev => {
       const next = { ...prev, [key]: !prev[key] };
-      window.localStorage.setItem(navGroupsStorageKey, JSON.stringify(next));
+      try { window.localStorage.setItem(navGroupsStorageKey, JSON.stringify(next)); } catch { /* მეხსიერება მიუწვდომელია */ }
       return next;
     });
   };
@@ -219,7 +203,7 @@ export function Layout({
             <img src="/logo.png" alt="Open House" className="h-11 w-11 rounded-lg object-contain" />
             <span className="min-w-0">
               <span className="block truncate text-xl font-extrabold leading-none tracking-tight">OPEN HOUSE</span>
-              <span className="mt-1 block truncate text-xs font-semibold text-slate-300">დღის სახლი</span>
+              <span className="mt-1 block truncate text-xs font-semibold text-slate-300">ღია სახლი</span>
             </span>
           </button>
           <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-2 text-slate-300 hover:bg-white/10 lg:hidden">
@@ -311,50 +295,9 @@ export function Layout({
 
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-2xl font-bold tracking-[-0.02em] text-slate-950">
-              გამარჯობა, {user?.firstName || user?.fullName || 'ადმინისტრატორო'}
+              გამარჯობა, {user?.firstName || user?.fullName || ''}
             </h1>
             <p className="mt-1 truncate text-sm font-medium text-slate-700">{formatGeorgianDate(new Date())}</p>
-          </div>
-
-          <label className="relative hidden w-[320px] max-w-[32vw] lg:block">
-            <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
-            <input
-              type="search"
-              placeholder="ძებნა..."
-              className="h-10 w-full rounded-full border border-slate-200 bg-white pl-12 pr-4 text-sm font-medium text-slate-700 shadow-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-            />
-          </label>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowNotif(value => !value)}
-              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-900 shadow-sm transition hover:border-blue-200 hover:text-blue-500"
-            >
-              <Bell size={20} />
-              {unread > 0 && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-white bg-red-500" />}
-            </button>
-            {showNotif && (
-              <div className="absolute right-0 mt-3 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
-                <div className="border-b border-slate-100 p-4 text-sm font-bold text-slate-950">შეტყობინებები</div>
-                <div className="max-h-96 overflow-auto">
-                  {notifications.filter(notification => notification.recipientPn === user?.personalNumber).length === 0 && (
-                    <div className="p-4 text-sm text-slate-500">მონაცემები არ მოიძებნა</div>
-                  )}
-                  {notifications.filter(notification => notification.recipientPn === user?.personalNumber).map(notification => (
-                    <button
-                      key={notification.id}
-                      type="button"
-                      onClick={() => markNotificationRead(notification.id)}
-                      className={`block w-full border-b border-slate-100 p-4 text-left transition hover:bg-slate-50 ${!notification.read ? 'bg-blue-50/70' : ''}`}
-                    >
-                      <span className="block text-sm font-semibold text-slate-950">{notification.title}</span>
-                      <span className="mt-1 block text-xs leading-5 text-slate-500">{notification.body}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="relative">
@@ -370,10 +313,12 @@ export function Layout({
               <ChevronDown size={18} className="hidden text-slate-700 sm:block" />
             </button>
             {showProfile && (
-              <div className="absolute right-0 mt-3 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+              <>
+              <button type="button" aria-label="დახურვა" className="fixed inset-0 cursor-default" onClick={() => setShowProfile(false)} />
+              <div className="absolute right-0 z-10 mt-3 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
                 <div className="border-b border-slate-100 p-4">
                   <p className="text-sm font-bold text-slate-950">{user?.fullName}</p>
-                  <p className="mt-1 text-xs font-medium text-slate-500">{user ? roleLabels[user.role] : ''}</p>
+                  <p className="mt-1 text-xs font-medium text-slate-500">{user ? ROLE_LABEL[user.role] : ''}</p>
                 </div>
                 <div className="space-y-3 p-4">
                   <select
@@ -384,11 +329,15 @@ export function Layout({
                     <option value="ka">ქართული</option>
                     <option value="en">English</option>
                   </select>
+                  <button type="button" onClick={() => navigate('settings')} className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">
+                    <KeyRound size={16} /> პაროლის შეცვლა
+                  </button>
                   <button type="button" onClick={() => logout()} className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-600 transition hover:bg-red-50">
-                    <LogOut size={16} /> {t('logout') === 'logout' ? 'გასვლა' : t('logout')}
+                    <LogOut size={16} /> {t('logout')}
                   </button>
                 </div>
               </div>
+              </>
             )}
           </div>
         </header>

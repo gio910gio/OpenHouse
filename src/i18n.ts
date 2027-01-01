@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 
 export type Lang = 'ka' | 'en';
 
-export const translations: Record<string, Record<Lang, string>> = {
+const translations: Record<string, Record<Lang, string>> = {
   app_title: { ka: 'Open House — ვიზიტები და ხელფასი', en: 'Open House — Visits & Payroll' },
   login: { ka: 'შესვლა', en: 'Login' },
   logout: { ka: 'გასვლა', en: 'Logout' },
@@ -20,7 +20,6 @@ export const translations: Record<string, Record<Lang, string>> = {
   comparison: { ka: 'შედარება / გადახრები', en: 'Comparison / Deviations' },
   corrections: { ka: 'ჩასწორებები', en: 'Corrections' },
   month_closing: { ka: 'თვის დახურვა', en: 'Month closing' },
-  monthly_report: { ka: 'თვის ანგარიში', en: 'Monthly report' },
   payroll: { ka: 'ხელფასის ანგარიში', en: 'Payroll report' },
   audit_log: { ka: 'აუდიტის ლოგი', en: 'Audit log' },
   settings: { ka: 'პარამეტრები', en: 'Settings' },
@@ -41,7 +40,6 @@ export const translations: Record<string, Record<Lang, string>> = {
   save: { ka: 'შენახვა', en: 'Save' },
   submit: { ka: 'გაგზავნა', en: 'Submit' },
   approve: { ka: 'დამტკიცება', en: 'Approve' },
-  reject: { ka: 'უარყოფა', en: 'Reject' },
   close: { ka: 'დახურვა', en: 'Close' },
   year: { ka: 'წელი', en: 'Year' },
   month: { ka: 'თვე', en: 'Month' },
@@ -51,9 +49,7 @@ export const translations: Record<string, Record<Lang, string>> = {
   income_tax: { ka: 'საშემოსავლო', en: 'Income tax' },
   manual_addition: { ka: 'ხელით დამატება', en: 'Manual addition' },
   comment: { ka: 'კომენტარი', en: 'Comment' },
-  notifications: { ka: 'შეტყობინებები', en: 'Notifications' },
   profile: { ka: 'პროფილი', en: 'Profile' },
-  welcome: { ka: 'მოგესალმებით', en: 'Welcome' },
   pending: { ka: 'მოლოდინში', en: 'Pending' },
   approved: { ka: 'დამტკიცებული', en: 'Approved' },
   rejected: { ka: 'უარყოფილი', en: 'Rejected' },
@@ -63,9 +59,7 @@ export const translations: Record<string, Record<Lang, string>> = {
   deviation_visits_lt: { ka: 'ვიზიტები გეგმაზე ნაკლები (ინფო)', en: 'Visits less than plan (info)' },
   closed: { ka: 'დახურული', en: 'Closed' },
   open: { ka: 'ღია', en: 'Open' },
-  total: { ka: 'სულ', en: 'Total' },
   actions: { ka: 'მოქმედებები', en: 'Actions' },
-  export: { ka: 'ექსპორტი', en: 'Export' },
   no_data: { ka: 'მონაცემები არ მოიძებნა', en: 'No data' },
 
   active: { ka: 'აქტიური', en: 'active' },
@@ -79,8 +73,6 @@ export const translations: Record<string, Record<Lang, string>> = {
   submitted: { ka: 'გაგზავნილი', en: 'submitted' },
   finalized: { ka: 'დასრულებული', en: 'finalized' },
   in_correction: { ka: 'ჩასწორებაში', en: 'in correction' },
-  override: { ka: 'გადაფარვა', en: 'override' },
-  new_badge: { ka: 'ახალი', en: 'New' },
   kind: { ka: 'ტიპი', en: 'Kind' },
   plan_v: { ka: 'გეგმის ვიზ.', en: 'Plan v' },
   report_v: { ka: 'რეპორტის ვიზ.', en: 'Report v' },
@@ -88,37 +80,18 @@ export const translations: Record<string, Record<Lang, string>> = {
   report_price: { ka: 'რეპორტის ფასი', en: 'Report price' },
   period: { ka: 'პერიოდი', en: 'Period' },
   note: { ka: 'შენიშვნა', en: 'Note' },
-  open_correction: { ka: 'ჩასწორების გახსნა', en: 'Open correction' },
   run_comparison: { ka: 'შედარების გაშვება', en: 'Run comparison' },
   confirm_approve: { ka: 'დამტკიცების დადასტურება', en: 'Confirm approve' },
   confirm_reject: { ka: 'უარყოფის დადასტურება', en: 'Confirm reject' },
   reason_placeholder: { ka: 'მიზეზი...', en: 'Reason...' },
-  unresolved_blockers: { ka: 'მოუგვარებელი სავალდებულო გადახრები', en: 'Unresolved required deviations' },
-  closed_by: { ka: 'დახურა', en: 'Closed by' },
-  at: { ka: 'დრო', en: 'at' },
-  cannot_close: { ka: 'ვერ იხურება', en: 'Cannot close' },
-  close_month: { ka: 'თვის დახურვა', en: 'Close month' },
   compute: { ka: 'გამოთვლა', en: 'Compute' },
-  group: { ka: 'ჯგუფი', en: 'Group' },
-  amount: { ka: 'თანხა', en: 'Amount' },
-  group_by_specialist: { ka: 'დაჯგუფება სპეციალისტის მიხედვით', en: 'Group by specialist' },
-  group_by_child: { ka: 'დაჯგუფება ბავშვის მიხედვით', en: 'Group by child' },
-  group_by_program: { ka: 'დაჯგუფება პროგრამის მიხედვით', en: 'Group by program' },
-  group_by_funder: { ka: 'დაჯგუფება დამფინანსებლის მიხედვით', en: 'Group by funder' },
   dash_placeholder: { ka: '—', en: '—' },
-  add_for_specialist: { ka: 'დამატება სპეციალისტისთვის...', en: 'Add for specialist...' },
-  items: { ka: 'ჩანაწერები', en: 'Items' },
-  total_visits: { ka: 'სულ ვიზიტები', en: 'Total visits' },
-  plan_reference: { ka: 'გეგმის მითითება', en: 'Plan reference' },
-  rows: { ka: 'სტრიქონი', en: 'rows' },
   new_report: { ka: 'ახალი რეპორტი', en: 'New report' },
   select_specialist: { ka: 'აირჩიეთ სპეციალისტი', en: 'Select specialist' },
   same_children_other: { ka: 'იგივე ბავშვები — სხვა სპეციალისტები', en: 'Same children — other specialists' },
   prices_not_displayed: { ka: 'სხვა სპეციალისტების ფასები არ ჩანს.', en: 'Prices of other specialists are not displayed.' },
-  previous_month_hint: { ka: 'გამოიყენეთ კოპირების ღილაკი სპეციალისტის რეპორტის გვერდზე.', en: 'Use the copy button on the Specialist report screen.' },
-  previous_month_inline: { ka: 'ეს მოქმედება ხელმისაწვდომია სპეციალისტის რეპორტის გვერდიდან.', en: 'This action is available inline from the Specialist report page.' },
   tariffs_key_subtitle: { ka: 'გასაღები: პირადი ნომერი + პროგრამა + დამფინანსებელი + სტატუსი', en: 'Key: personal number + program + funder + status' },
-  ref_workflow_subtitle: { ka: 'მოლოდინში → დადასტურებული → აქტიური workflow', en: 'Pending → Approved → Active workflow' },
+  ref_workflow_subtitle: { ka: 'ახალი ჩანაწერი ჯერ მოლოდინშია, დადასტურების შემდეგ აქტიურდება', en: 'New entries stay pending until approved' },
   birth_date: { ka: 'დაბადების თარიღი', en: 'Birth date' },
   rejected_awaiting: { ka: 'უარყოფილი გადახრები ჩასწორების მოლოდინში', en: 'Rejected deviations awaiting correction' },
   time: { ka: 'დრო', en: 'Time' },
@@ -133,7 +106,7 @@ export const translations: Record<string, Record<Lang, string>> = {
   pn_placeholder: { ka: '11 ციფრი', en: '11 digits' },
 };
 
-export function t(key: string, lang: Lang): string {
+function t(key: string, lang: Lang): string {
   return translations[key]?.[lang] ?? key;
 }
 

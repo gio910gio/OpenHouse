@@ -60,7 +60,7 @@ export function DatePicker({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => !disabled && setOpen(prev => !prev)}
+        onClick={() => { setView(selected ?? new Date()); setOpen(prev => !prev); }}
         className="w-full min-w-44 inline-flex items-center justify-between gap-3 px-3 py-2 border border-slate-300 rounded-md bg-white text-sm text-slate-900 shadow-sm hover:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-600 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
       >
         <span>{selected ? formatDateKa(value) : placeholder}</span>
@@ -73,7 +73,12 @@ export function DatePicker({
             <button type="button" className="p-2 rounded-md hover:bg-slate-100" onClick={() => moveMonth(-1)}>
               <ChevronLeft size={18} />
             </button>
-            <div className="text-sm font-semibold text-slate-900">{MONTHS_FULL[view.getMonth()]} {view.getFullYear()}</div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              {MONTHS_FULL[view.getMonth()]}
+              <select aria-label="წელი" value={view.getFullYear()} onChange={e => setView(new Date(+e.target.value, view.getMonth(), 1))} className="rounded border border-slate-200 bg-white px-1 py-0.5">
+                {Array.from({ length: new Date().getFullYear() + 3 - 1940 }, (_, i) => new Date().getFullYear() + 2 - i).map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
             <button type="button" className="p-2 rounded-md hover:bg-slate-100" onClick={() => moveMonth(1)}>
               <ChevronRight size={18} />
             </button>

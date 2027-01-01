@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
-  Brain, Home, Menu, X, Phone, Mail, MapPin, Facebook,
-  MessageCircle, Send, CheckCircle2, ArrowRight, Star, ChevronRight,
+  Brain, Home, Menu, X, Phone, Mail, MapPin,
+  MessageCircle, CheckCircle2, ArrowRight, Star, ChevronRight,
 } from 'lucide-react';
 import { useLang } from '../i18n';
 
@@ -29,14 +29,14 @@ const COPY: Record<Lang, {
   };
   contact: {
     title: string; subtitle: string; phone: string; email: string; location: string;
-    formName: string; formPhone: string; formMessage: string; formSubmit: string; formSent: string;
+    formName: string; formPhone: string; formMessage: string; formSubmit: string;
   };
   footer: { rights: string; quickLinks: string; staffLogin: string };
 }> = {
   ka: {
     nav: { home: 'მთავარი', about: 'ჩვენ შესახებ', services: 'სერვისები', contact: 'კონტაქტი', signIn: 'მშობლის შესვლა' },
     hero: {
-      title: 'კეთილი იყოს თქვენი მობრძანება ლია სახლში',
+      title: 'კეთილი იყოს თქვენი მობრძანება ღია სახლში',
       subtitle: 'ფსიქოლოგიური მომსახურების ცენტრი ბავშვებისა და ოჯახებისთვის',
       body: 'ჩვენ ვუზრუნველყოფთ უსაფრთხო, თბილ და განვითარების ხელშემწყობ გარემოს. სერტიფიცირებული სპეციალისტები ეხმარებიან ბავშვებსა და ოჯახებს ინდივიდუალური მიდგომით.',
       cta1: 'დაგვიკავშირდით',
@@ -52,7 +52,7 @@ const COPY: Record<Lang, {
     about: {
       tag: 'ჩვენ შესახებ',
       title: 'ვინ ვართ ჩვენ',
-      p1: 'ლია სახლი • Open House ფსიქოლოგიური მომსახურების ცენტრია ქუთაისში. ჩვენი მისიაა, ბავშვებსა და ოჯახებს მივცეთ პროფესიონალური მხარდაჭერა მზრუნველი გარემოს ფარგლებში.',
+      p1: 'ღია სახლი • Open House ფსიქოლოგიური მომსახურების ცენტრია ქუთაისში. ჩვენი მისიაა, ბავშვებსა და ოჯახებს მივცეთ პროფესიონალური მხარდაჭერა მზრუნველი გარემოს ფარგლებში.',
       p2: 'წლების განმავლობაში ჩვენ დავეხმარეთ ასობით ოჯახს მტკიცებულებებზე დაფუძნებული მეთოდებითა და თბილი ადამიანური მიდგომით.',
       b1: 'სერტიფიცირებული სპეციალისტები',
       b2: 'ინდივიდუალური მიდგომა ყველა ბავშვისთვის',
@@ -85,15 +85,14 @@ const COPY: Record<Lang, {
       formName: 'სახელი',
       formPhone: 'ტელეფონი',
       formMessage: 'შეტყობინება',
-      formSubmit: 'გაგზავნა',
-      formSent: 'შეტყობინება გაგზავნილია. მალე დაგიკავშირდებით.',
+      formSubmit: 'WhatsApp-ით გაგზავნა',
     },
-    footer: { rights: '© 2026 ლია სახლი • Open House. ყველა უფლება დაცულია.', quickLinks: 'სწრაფი ლინკები', staffLogin: 'თანამშრომლის შესვლა' },
+    footer: { rights: '© 2026 ღია სახლი • Open House. ყველა უფლება დაცულია.', quickLinks: 'სწრაფი ლინკები', staffLogin: 'თანამშრომლის შესვლა' },
   },
   en: {
     nav: { home: 'Home', about: 'About', services: 'Services', contact: 'Contact', signIn: 'Parent sign-in' },
     hero: {
-      title: 'Welcome to Lia House',
+      title: 'Welcome to Open House',
       subtitle: 'Psychological services center for children and families',
       body: 'We provide a safe, warm, and developmentally supportive environment. Certified specialists help children and families with an individual approach.',
       cta1: 'Contact us',
@@ -108,7 +107,7 @@ const COPY: Record<Lang, {
     },
     about: {
       tag: 'About us', title: 'Who we are',
-      p1: 'Lia House • Open House is a psychological services center in Kutaisi. Our mission is to provide children and families with professional support in a caring environment.',
+      p1: 'Open House is a psychological services center in Kutaisi. Our mission is to provide children and families with professional support in a caring environment.',
       p2: 'Over the years we have helped hundreds of families with evidence-based methods and a warm human approach.',
       b1: 'Certified specialists',
       b2: 'Individual approach for every child',
@@ -136,10 +135,9 @@ const COPY: Record<Lang, {
       title: 'Get in touch', subtitle: 'We answer any question',
       phone: '551 80 04 04', email: 'openhousekutaisi@gmail.com', location: 'Kutaisi, Georgia',
       formName: 'Name', formPhone: 'Phone', formMessage: 'Message',
-      formSubmit: 'Send',
-      formSent: 'Message sent. We will contact you soon.',
+      formSubmit: 'Send via WhatsApp',
     },
-    footer: { rights: '© 2026 Lia House • Open House. All rights reserved.', quickLinks: 'Quick links', staffLogin: 'Staff sign-in' },
+    footer: { rights: '© 2026 Open House. All rights reserved.', quickLinks: 'Quick links', staffLogin: 'Staff sign-in' },
   },
 };
 
@@ -503,14 +501,12 @@ function Reviews({ copy }: { copy: typeof COPY['ka'] }) {
 
 function ContactSection({ copy }: { copy: typeof COPY['ka'] }) {
   const [form, setForm] = useState({ name: '', phone: '', message: '' });
-  const [sent, setSent] = useState(false);
 
+  // აპს შეტყობინებების მიმღები არ აქვს, ამიტომ ტექსტი ცენტრის WhatsApp-ში იხსნება და იქიდან იგზავნება
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    // No backend wired; this is a UI-only demo form.
-    setSent(true);
-    setForm({ name: '', phone: '', message: '' });
-    setTimeout(() => setSent(false), 4000);
+    const text = `${form.name}, ${form.phone}\n${form.message}`;
+    window.open(`https://wa.me/995551800404?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
   };
 
   return (
@@ -544,17 +540,9 @@ function ContactSection({ copy }: { copy: typeof COPY['ka'] }) {
           </div>
 
           <div className="mt-8 flex items-center gap-3">
-            <a href="https://facebook.com/" target="_blank" rel="noreferrer"
-               className="w-11 h-11 rounded-xl flex items-center justify-center border border-white/20 hover:bg-white/10 transition-colors">
-              <Facebook size={18} />
-            </a>
             <a href="https://wa.me/995551800404" target="_blank" rel="noreferrer"
                className="w-11 h-11 rounded-xl flex items-center justify-center border border-white/20 hover:bg-white/10 transition-colors">
               <MessageCircle size={18} />
-            </a>
-            <a href="https://m.me/" target="_blank" rel="noreferrer"
-               className="w-11 h-11 rounded-xl flex items-center justify-center border border-white/20 hover:bg-white/10 transition-colors">
-              <Send size={18} />
             </a>
           </div>
         </div>
@@ -580,11 +568,6 @@ function ContactSection({ copy }: { copy: typeof COPY['ka'] }) {
                   style={{ background: PRIMARY }}>
             {copy.contact.formSubmit}
           </button>
-          {sent && (
-            <div className="text-sm text-center px-3 py-2 rounded-lg" style={{ background: `${PRIMARY}30`, color: '#BFEDDF' }}>
-              {copy.contact.formSent}
-            </div>
-          )}
         </form>
       </div>
     </section>

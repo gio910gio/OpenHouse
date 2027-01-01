@@ -11,7 +11,7 @@ import { Dashboard } from './screens/Dashboard';
 import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from './screens/BasicScreens';
 import { EmployeesHr } from './screens/EmployeesHr';
 import { ManagerPlans } from './screens/ManagerPlans';
-import { SpecialistReport, PreviousMonthCopy } from './screens/PlanReport';
+import { SpecialistReport } from './screens/PlanReport';
 import { Comparison, Corrections, MonthClosing, Payroll } from './screens/Workflow';
 import {
   DiscrepancyApproval, MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
@@ -79,7 +79,6 @@ function App() {
       case 'tariffs': return <Tariffs />;
       case 'plans': return <ManagerPlans />;
       case 'reports': return <SpecialistReport />;
-      case 'previous': return <PreviousMonthCopy />;
       case 'comparison': return <Comparison />;
       case 'discrepancies': return <DiscrepancyApproval />;
       case 'corrections': return <Corrections />;

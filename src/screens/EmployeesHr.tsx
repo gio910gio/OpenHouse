@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
-import type { Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
+import type { RefItem, Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
 import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Trash2, FileDown, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
 import * as api from '../lib/api';
-import { isSupabaseConfigured } from '../lib/supabase';
-import { Modal, Field } from './BasicScreens';
+import { ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, includesFilter, manageableRoles, todayIso } from '../lib/common';
+import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
 import {
   downloadEmployeesTemplate,
   parseEmployeesExcel,
@@ -13,27 +13,6 @@ import {
   type ParseError,
 } from '../lib/excel';
 import { DatePicker, formatDateKa } from '../ui/DatePicker';
-
-type Toast = { kind: 'ok' | 'err'; text: string } | null;
-
-function effectiveName(e: { firstName?: string; lastName?: string; fullName?: string }): { first: string; last: string } {
-  if (e.firstName || e.lastName) return { first: e.firstName ?? '', last: e.lastName ?? '' };
-  return api.splitFullName(e.fullName ?? '');
-}
-
-const includesFilter = (value: unknown, filter: string) => {
-  const needle = filter.trim().toLowerCase();
-  if (!needle) return true;
-  return String(value ?? '').toLowerCase().includes(needle);
-};
-
-const ROLE_LABEL: Record<Role, string> = {
-  specialist: 'სპეციალისტი',
-  manager: 'მენეჯერი',
-  director: 'დირექტორი',
-  administrator: 'ადმინისტრატორი',
-  admin: 'ადმინი',
-};
 
 type AcctStatus = 'active' | 'notice_period' | 'inactive';
 type EmployeeHrFilters = {
@@ -76,28 +55,11 @@ const STATUS_TONE: Record<AcctStatus, 'green' | 'amber' | 'slate'> = {
   inactive: 'slate',
 };
 
-function useActor() {
-  const { currentUserPn, employees, previewRole } = useStore();
-  const user = employees.find(e => e.personalNumber === currentUserPn);
-  return { pn: currentUserPn ?? '', role: (previewRole ?? user?.role ?? 'specialist') as Role };
-}
-
-function canView(role: Role) {
-  return role === 'manager' || role === 'director' || role === 'admin' || role === 'specialist';
-}
 function canEdit(role: Role) {
   return role === 'manager' || role === 'director' || role === 'admin';
 }
-function canChangeRole(role: Role) {
-  return role === 'director' || role === 'admin';
-}
 function canSetFixedSalary(role: Role) {
   return role === 'director' || role === 'admin';
-}
-
-function firstOfNextMonth(ref = new Date()): string {
-  const d = new Date(ref.getFullYear(), ref.getMonth() + 1, 1);
-  return d.toISOString().slice(0, 10);
 }
 
 function makeLocalId() {
@@ -131,7 +93,7 @@ function formToEmployee(form: EmployeeForm): Employee {
     firstName,
     lastName,
     email: form.email.trim() || undefined,
-    phone: form.phone.trim() || undefined,
+    phone: cleanPhone(form.phone),
     language: 'ka',
     status,
     role: form.role,
@@ -165,31 +127,8 @@ function employeeToForm(e: Employee): EmployeeForm {
   };
 }
 
-function ToastBar({ toast }: { toast: Toast }) {
-  if (!toast) return null;
-  const cls = toast.kind === 'ok' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-red-50 border-red-300 text-red-800';
-  return <div className={`fixed bottom-4 right-4 z-[60] px-4 py-2 rounded-md border text-sm shadow-lg ${cls}`}>{toast.text}</div>;
-}
-
 export function EmployeesHr() {
-  const { employees } = useStore();
-  const actor = useActor();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  if (!canView(actor.role)) {
-    return (
-      <div>
-        <PageHeader title="თანამშრომლები" />
-        <Card className="p-10 text-center text-slate-500 text-sm">ამ გვერდზე წვდომა არ გაქვთ.</Card>
-      </div>
-    );
-  }
-
-  if (actor.role === 'specialist') {
-    const own = employees.find(e => e.personalNumber === actor.pn);
-    if (!own) return <div><PageHeader title="თანამშრომლები" /><Card className="p-10 text-center text-slate-500 text-sm">ბარათი არ მოიძებნა</Card></div>;
-    return <EmployeeCard id={own.id} onBack={() => { /* specialist has no list */ }} />;
-  }
 
   if (selectedId) {
     return <EmployeeCard id={selectedId} onBack={() => setSelectedId(null)} />;
@@ -199,14 +138,14 @@ export function EmployeesHr() {
 }
 
 function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
-  const { employees, loadBasics, upsertEmployee, addAudit, openEmploymentPeriod } = useStore();
+  const { employees, refreshPeople, upsertEmployee } = useStore();
   const actor = useActor();
   const [createOpen, setCreateOpen] = useState(false);
   const [excelOpen, setExcelOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [toast, setToast] = useState<Toast>(null);
+  const { toast, notify } = useToast();
   const [filters, setFilters] = useState<EmployeeHrFilters>({
     personalNumber: '',
     firstName: '',
@@ -221,7 +160,6 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
   const setFilter = <K extends keyof EmployeeHrFilters>(key: K, value: EmployeeHrFilters[K]) => {
     setFilters(prev => ({ ...prev, [key]: value }));
   };
-  const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
   const createEmployee = async (form: EmployeeForm) => {
     const employee = formToEmployee(form);
@@ -231,15 +169,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
     if (employee.email && employees.some(e => (e.email ?? '').toLowerCase() === employee.email?.toLowerCase())) {
       throw new Error('ელფოსტა უკვე არსებობს');
     }
-    let saved = employee;
-    if (isSupabaseConfigured) {
-      saved = await api.createEmployee(employee, actor.pn);
-      upsertEmployee(saved);
-    } else {
-      upsertEmployee(employee);
-      addAudit({ actorPn: actor.pn, action: 'create', entity: 'employees', entityId: employee.id, details: { employee } });
-    }
-    if (saved.hireDate) openEmploymentPeriod(saved.id, saved.hireDate);
+    upsertEmployee(await api.createEmployee(employee, actor.pn));
     notify('ok', 'თანამშრომელი დამატებულია');
     setCreateOpen(false);
   };
@@ -254,7 +184,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
       setDeleteReason('');
       setDeleteTarget(employee);
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+      notify('err', errorText(err));
     }
   };
 
@@ -267,12 +197,12 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
     setDeleteBusy(true);
     try {
       await api.softDeleteEmployee(deleteTarget.id, deleteReason, actor.pn);
-      await loadBasics();
+      await refreshPeople();
       notify('ok', 'წაშლილია');
       setDeleteTarget(null);
       setDeleteReason('');
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'შეცდომა');
+      notify('err', errorText(err));
     } finally {
       setDeleteBusy(false);
     }
@@ -296,8 +226,8 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
       role: row.role ?? current?.role ?? 'specialist',
       active: current?.active ?? true,
       mustChangePassword: current?.mustChangePassword ?? true,
-      hireDate: row.hireDate ?? current?.hireDate ?? null,
-      leaveDate: row.leaveDate ?? current?.leaveDate ?? null,
+      hireDate: current?.hireDate ?? null,
+      leaveDate: current?.leaveDate ?? null,
       accountStatus: row.accountStatus ?? current?.accountStatus ?? 'active',
       pensionEnrolled: row.pensionEnrolled ?? current?.pensionEnrolled ?? false,
       iban: row.iban ?? current?.iban ?? null,
@@ -312,63 +242,43 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
     let updated = 0;
     const byPn = new Map(employees.map(e => [e.personalNumber, e]));
 
-    const ensureImportedEmploymentPeriod = async (employee: Employee, row: ParsedEmployeeRow) => {
-      if (!row.hireDate) return;
-      if (isSupabaseConfigured) {
-        const existingPeriods = await api.getEmploymentPeriods(employee.id);
-        if (existingPeriods.length === 0) {
-          await api.addEmploymentPeriod({
-            employeeId: employee.id,
-            hireDate: row.hireDate,
-            leaveDate: row.leaveDate ?? null,
-            comment: 'Excel import',
-          }, actor.pn);
-        }
-      } else {
-        openEmploymentPeriod(employee.id, row.hireDate);
-      }
+    // თარიღები „დასაქმების ისტორიაში“ იწერება; ბარათზე იქიდან გადადის
+    const saveDates = async (employee: Employee, row: ParsedEmployeeRow) => {
+      if (!row.hireDate && !row.leaveDate) return;
+      const [latest] = await api.getEmploymentPeriods(employee.id);
+      const hireDate = row.hireDate ?? latest?.hireDate;
+      const leaveDate = row.leaveDate ?? latest?.leaveDate ?? null;
+      if (!hireDate) throw new Error('წასვლის თარიღს დაქირავების თარიღიც სჭირდება');
+      if (leaveDate && leaveDate <= hireDate) throw new Error('წასვლის თარიღი დაქირავების თარიღზე გვიანი უნდა იყოს');
+      if (!latest) await api.addEmploymentPeriod({ employeeId: employee.id, hireDate, leaveDate, comment: 'Excel-იდან' }, actor.pn);
+      else if (latest.hireDate !== hireDate || latest.leaveDate !== leaveDate) await api.updateEmploymentPeriod(latest.id, { hireDate, leaveDate }, actor.pn);
     };
 
-    for (const row of rowsToImport) {
-      const current = byPn.get(row.personalNumber);
-      const next = employeeFromExcelRow(row, current);
-      if (isSupabaseConfigured) {
-        if (current) {
+    try {
+      for (const row of rowsToImport) {
+        const current = byPn.get(row.personalNumber);
+        const next = employeeFromExcelRow(row, current);
+        try {
+          const saved = current ? await api.updateEmployee(next, actor.pn) ?? next : await api.createEmployee(next, actor.pn);
+          await saveDates(saved, row);
           const hrPatch: Parameters<typeof api.updateEmployeeHr>[1] = {};
-          if (row.hireDate !== undefined) hrPatch.hireDate = row.hireDate;
-          if (row.leaveDate !== undefined) hrPatch.leaveDate = row.leaveDate;
           if (row.accountStatus !== undefined) hrPatch.accountStatus = row.accountStatus;
-          if (row.pensionEnrolled !== undefined) hrPatch.pensionEnrolled = row.pensionEnrolled;
-          if (row.iban !== undefined) hrPatch.iban = row.iban;
-          if (row.hasFixedSalary !== undefined) hrPatch.hasFixedSalary = row.hasFixedSalary;
-          if (row.hasPerVisit !== undefined) hrPatch.hasPerVisit = row.hasPerVisit;
-          if (row.hasBonus !== undefined) hrPatch.hasBonus = row.hasBonus;
-          await api.updateEmployee(next, actor.pn);
-          if (Object.keys(hrPatch).length > 0) await api.updateEmployeeHr(current.id, hrPatch, actor.pn);
-          await ensureImportedEmploymentPeriod(next, row);
-          updated++;
-        } else {
-          const saved = await api.createEmployee(next, actor.pn);
-          await ensureImportedEmploymentPeriod(saved, row);
-          byPn.set(saved.personalNumber, saved);
-          added++;
+          if (current) {
+            if (row.pensionEnrolled !== undefined) hrPatch.pensionEnrolled = row.pensionEnrolled;
+            if (row.iban !== undefined) hrPatch.iban = row.iban;
+            if (row.hasFixedSalary !== undefined) hrPatch.hasFixedSalary = row.hasFixedSalary;
+            if (row.hasPerVisit !== undefined) hrPatch.hasPerVisit = row.hasPerVisit;
+            if (row.hasBonus !== undefined) hrPatch.hasBonus = row.hasBonus;
+          }
+          if (Object.keys(hrPatch).length > 0) await api.updateEmployeeHr(saved.id, hrPatch, actor.pn);
+        } catch (e) {
+          throw new Error(`სტრიქონი ${row.rowNumber}: ${errorText(e)}. მანამდე შენახულია ${added + updated} ჩანაწერი, დანარჩენი არ ატვირთულა.`);
         }
-      } else {
-        upsertEmployee(next);
-        addAudit({
-          actorPn: actor.pn,
-          action: current ? 'update_excel' : 'create_excel',
-          entity: 'employees',
-          entityId: next.id,
-          details: { employee: next },
-        });
-        byPn.set(next.personalNumber, next);
-        await ensureImportedEmploymentPeriod(next, row);
-        current ? updated++ : added++;
+        if (current) updated++; else added++;
       }
+    } finally {
+      await refreshPeople();
     }
-
-    if (isSupabaseConfigured) await loadBasics();
     notify('ok', `Excel ატვირთვა: დამატებული ${added} · განახლებული ${updated}`);
     setExcelOpen(false);
   };
@@ -394,7 +304,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
 
   return (
     <div>
-      <PageHeader title="თანამშრომლები" subtitle="ბიზნეს-ჩანაწერების მართვა (HR)" actions={
+      <PageHeader title="თანამშრომლები" subtitle="თანამშრომლის ბარათი, როლი, ხელფასი და მუშაობის პერიოდი" actions={
         canEdit(actor.role) ? (
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={() => setExcelOpen(true)}>
@@ -408,7 +318,6 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
       } />
 
       <Card>
-        {rows.length === 0 ? <Empty text="მონაცემები არ მოიძებნა" /> : (
           <Table>
             <thead>
               <tr>
@@ -512,7 +421,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
                         <button className="p-1.5 rounded hover:bg-slate-100" title="რედაქტირება" onClick={ev => { ev.stopPropagation(); onOpen(e.id); }}>
                           <Pencil size={14} />
                         </button>
-                        {api.canDelete(actor.role) && (
+                        {canManageEmployee(actor.role, e) && e.personalNumber !== actor.pn && (
                           <button
                             className="p-1.5 rounded text-red-600 hover:bg-red-50"
                             title="წაშლა"
@@ -526,9 +435,9 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
                   </tr>
                 );
               })}
+              {rows.length === 0 && <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-400">მონაცემები არ მოიძებნა</td></tr>}
             </tbody>
           </Table>
-        )}
       </Card>
       {createOpen && (
         <EmployeeFormModal
@@ -593,7 +502,7 @@ function EmployeesExcelModal({
   const [errors, setErrors] = useState<ParseError[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const existingByPn = new Map(existing.map(e => [e.personalNumber, e]));
+  const existingByPn = useMemo(() => new Map(existing.map(e => [e.personalNumber, e])), [existing]);
   const validationErrors = useMemo<ParseError[]>(() => {
     const result: ParseError[] = [];
     const existingEmailOwners = new Map<string, string>();
@@ -604,18 +513,18 @@ function EmployeesExcelModal({
 
     parsed.forEach(row => {
       const current = existingByPn.get(row.personalNumber);
-      if (!current && !row.firstName?.trim()) result.push({ row: row.rowNumber, message: 'ახალი თანამშრომლისთვის first_name სავალდებულოა' });
-      if (!current && !row.lastName?.trim()) result.push({ row: row.rowNumber, message: 'ახალი თანამშრომლისთვის last_name სავალდებულოა' });
+      if (!current && !row.firstName?.trim()) result.push({ row: row.rowNumber, message: 'ახალ თანამშრომელს სახელი სჭირდება' });
+      if (!current && !row.lastName?.trim()) result.push({ row: row.rowNumber, message: 'ახალ თანამშრომელს გვარი სჭირდება' });
 
       if (row.email) {
         const email = row.email.toLowerCase();
         const existingOwner = existingEmailOwners.get(email);
         if (existingOwner && existingOwner !== row.personalNumber) {
-          result.push({ row: row.rowNumber, message: `email უკვე გამოიყენება: ${row.email}` });
+          result.push({ row: row.rowNumber, message: `ელფოსტა უკვე გამოიყენება: ${row.email}` });
         }
         const parsedOwner = parsedEmailOwners.get(email);
         if (parsedOwner && parsedOwner !== row.personalNumber) {
-          result.push({ row: row.rowNumber, message: `email დუბლირებულია Excel-ში: ${row.email}` });
+          result.push({ row: row.rowNumber, message: `ელფოსტა ფაილში მეორდება: ${row.email}` });
         }
         parsedEmailOwners.set(email, row.personalNumber);
       }
@@ -638,7 +547,7 @@ function EmployeesExcelModal({
       setParsed(result.rows);
       setErrors(result.errors);
     } catch (err) {
-      setErrors([{ row: 0, message: err instanceof Error ? err.message : 'ფაილის წაკითხვის შეცდომა' }]);
+      setErrors([{ row: 0, message: errorText(err) }]);
     } finally {
       setParsing(false);
     }
@@ -648,22 +557,25 @@ function EmployeesExcelModal({
     setBusy(true);
     try {
       await onApply(parsed);
+    } catch (e) {
+      setErrors([{ row: 0, message: errorText(e) }]);
+      setParsed([]);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal title="Excel ატვირთვა — თანამშრომლები (UPSERT)" onClose={busy ? () => undefined : onClose}>
+    <Modal title="Excel ატვირთვა — თანამშრომლები" onClose={busy ? () => undefined : onClose}>
       <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
         <div className="bg-slate-50 border border-slate-200 rounded-md p-3 text-xs text-slate-700 leading-relaxed">
-          <div className="font-medium mb-1">UPSERT წესი:</div>
+          <div className="font-medium mb-1">წესი:</div>
           <ul className="list-disc list-inside space-y-0.5">
-            <li>შედარება <span className="font-mono">personal_number</span>-ით</li>
+            <li>თანამშრომელი პირადი ნომრით იძებნება</li>
             <li>ახალი → ემატება, არსებული → ახლდება</li>
             <li><strong>ცარიელი უჯრები იგნორდება</strong> — ძველი მონაცემი რჩება</li>
             <li>ძველი ჩანაწერები არ იშლება Excel-ში არყოფნისთვის</li>
-            <li>ახალ თანამშრომელზე <span className="font-mono">first_name</span> და <span className="font-mono">last_name</span> სავალდებულოა</li>
+            <li>ახალ თანამშრომელზე სახელი და გვარი სავალდებულოა</li>
           </ul>
         </div>
 
@@ -674,7 +586,7 @@ function EmployeesExcelModal({
           <label className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 cursor-pointer">
             <Upload size={14} /> ფაილის არჩევა
             <input type="file" accept=".xlsx,.xls,.csv" className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
+              onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
           </label>
           {fileName && <span className="text-xs text-slate-600 self-center">{fileName}</span>}
         </div>
@@ -707,7 +619,7 @@ function EmployeesExcelModal({
                   <tbody>
                     {allErrors.map((error, i) => (
                       <tr key={i} className="border-b border-red-100 last:border-0">
-                        <td className="px-3 py-1 font-mono text-red-700 w-16">row {error.row}</td>
+                        <td className="px-3 py-1 font-mono text-red-700 w-20">{error.row ? `სტრ. ${error.row}` : '—'}</td>
                         <td className="px-3 py-1 text-red-700">{error.message}</td>
                       </tr>
                     ))}
@@ -740,7 +652,7 @@ function EmployeesExcelModal({
                         <tr key={row.rowNumber} className="border-b border-slate-100 last:border-0">
                           <td className="px-3 py-1 font-mono">{row.personalNumber}</td>
                           <td className="px-3 py-1">{`${firstName ?? ''} ${lastName ?? ''}`.trim() || '—'}</td>
-                          <td className="px-3 py-1">{row.role ?? current?.role ?? 'specialist'}</td>
+                          <td className="px-3 py-1">{ROLE_LABEL[row.role ?? current?.role ?? 'specialist']}</td>
                           <td className="px-3 py-1">
                             {exists ? <Badge tone="blue">↻ განახლება</Badge> : <Badge tone="green">+ ახალი</Badge>}
                           </td>
@@ -765,35 +677,51 @@ function EmployeesExcelModal({
   );
 }
 
+const refName = (list: RefItem[], code: string) => list.find(x => x.code === code)?.name || code;
+
 function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   const {
-    employees, tariffs, reports, payroll,
-    upsertEmployee, addAudit,
+    employees, tariffs, reports, payroll, programs, funders, statuses,
+    upsertEmployee,
   } = useStore();
   const actor = useActor();
   const emp = employees.find(e => e.id === id);
   const [tab, setTab] = useState<Tab>('basic');
-  const [toast, setToast] = useState<Toast>(null);
-  const [roleModal, setRoleModal] = useState<Role | null>(null);
+  const { toast, notify } = useToast();
   const [salaryModal, setSalaryModal] = useState(false);
   const [fsv, setFsv] = useState<FixedSalaryVersion[]>([]);
   const [periods, setPeriods] = useState<EmploymentPeriod[]>([]);
   const [periodModal, setPeriodModal] = useState<{ kind: 'new' | 'edit'; period?: EmploymentPeriod } | null>(null);
-  const [profileDraft, setProfileDraft] = useState<EmployeeForm>(() => emptyEmployeeForm());
+  const [profileDraft, setProfileDraft] = useState<EmployeeForm>(() => emp ? employeeToForm(emp) : emptyEmployeeForm());
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const notify = (kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); setTimeout(() => setToast(null), 3500); };
 
+  const empPn = emp?.personalNumber;
   useEffect(() => {
-    if (emp) api.getFixedSalaryHistory(emp.id).then(setFsv).catch(() => setFsv([]));
-  }, [emp?.id]);
+    let alive = true;
+    const failed = (e: unknown) => { if (alive) setLoadError(errorText(e)); };
+    setLoadError('');
+    api.getFixedSalaryHistory(id).then(list => { if (alive) setFsv(list); }).catch(failed);
+    api.getEmploymentPeriods(id).then(list => { if (alive) setPeriods(list); }).catch(failed);
+    return () => { alive = false; };
+  }, [id]);
 
-  useEffect(() => {
-    if (emp) api.getEmploymentPeriods(emp.id).then(setPeriods).catch(() => setPeriods([]));
-  }, [emp?.id]);
-
-  useEffect(() => {
-    if (emp) setProfileDraft(employeeToForm(emp));
-  }, [emp?.id]);
+  const visitsHistory = useMemo(() => {
+    const map = new Map<string, { y: number; m: number; visits: number; children: Set<string>; amount: number }>();
+    for (const r of reports) {
+      if (r.employeePn !== empPn) continue;
+      const key = `${r.year}-${r.month}`;
+      const e = map.get(key) ?? { y: r.year, m: r.month, visits: 0, children: new Set(), amount: 0 };
+      for (const it of r.items) {
+        e.visits += it.visits;
+        e.children.add(it.childPn);
+        e.amount += it.visits * it.price;
+      }
+      map.set(key, e);
+    }
+    return [...map.values()].sort((a, b) => b.y - a.y || b.m - a.m);
+  }, [reports, empPn]);
 
   if (!emp) {
     return (
@@ -806,22 +734,14 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
 
   const acct = (emp.accountStatus ?? (emp.active ? 'active' : 'inactive')) as AcctStatus;
   const empEff = effectiveName(emp);
-  const canEditThis = canEdit(actor.role);
+  const canEditThis = canManageEmployee(actor.role, emp);
+  const canSetSalary = canEditThis && canSetFixedSalary(actor.role);
+  const canChangeRole = canEditThis && canSetFixedSalary(actor.role) && emp.personalNumber !== actor.pn;
   const hasOpenPeriod = periods.some(p => p.leaveDate === null);
 
-  const savePatch = async (patch: Parameters<typeof api.updateEmployeeHr>[1]) => {
-    try {
-      const saved = await api.updateEmployeeHr(emp.id, patch, actor.pn);
-      upsertEmployee(saved ?? { ...emp, ...patch });
-      notify('ok', 'შენახულია');
-    } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
-    }
-  };
-
-  const saveProfile = async (nextForm = profileDraft) => {
-    const next = formToEmployee(nextForm);
-    if (!next.personalNumber) return notify('err', 'პირადი ნომერი სავალდებულოა');
+  const saveProfile = async () => {
+    const next = formToEmployee(profileDraft);
+    if (!/^\d{11}$/.test(next.personalNumber)) return notify('err', 'პირადი ნომერი უნდა იყოს 11 ციფრი');
     if (!next.firstName?.trim()) return notify('err', 'სახელი სავალდებულოა');
     if (!next.lastName?.trim()) return notify('err', 'გვარი სავალდებულოა');
     const duplicatePn = employees.some(e => e.id !== emp.id && e.personalNumber === next.personalNumber);
@@ -848,12 +768,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       mustChangePassword: emp.mustChangePassword,
     };
 
-    if (!isSupabaseConfigured) {
-      upsertEmployee(updated);
-      addAudit({ actorPn: actor.pn, action: 'update_profile', entity: 'employees', entityId: emp.id, details: { employee: updated } });
-      notify('ok', 'შენახულია');
-      return;
-    }
+    setSaving(true);
     try {
       const savedProfile = await api.updateEmployee(updated, actor.pn);
       const savedHr = await api.updateEmployeeHr(emp.id, {
@@ -866,7 +781,9 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       upsertEmployee(savedHr ?? savedProfile ?? updated);
       notify('ok', 'შენახულია');
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : 'შეცდომა');
+      notify('err', errorText(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -879,23 +796,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
     notify('ok', 'შენახულია');
   };
 
-  const empTariffs = tariffs.filter(t => t.personalNumber === emp.personalNumber);
-
-  const visitsHistory = useMemo(() => {
-    const map = new Map<string, { y: number; m: number; visits: number; children: Set<string>; amount: number }>();
-    for (const r of reports) {
-      if (r.employeePn !== emp.personalNumber) continue;
-      const key = `${r.year}-${r.month}`;
-      const e = map.get(key) ?? { y: r.year, m: r.month, visits: 0, children: new Set(), amount: 0 };
-      for (const it of r.items) {
-        e.visits += it.visits;
-        e.children.add(it.childPn);
-        e.amount += it.visits * it.price;
-      }
-      map.set(key, e);
-    }
-    return [...map.values()].sort((a, b) => b.y - a.y || b.m - a.m);
-  }, [reports, emp.personalNumber]);
+  const empTariffs = tariffs.filter(t => t.personalNumber === emp.personalNumber && (!t.validTo || t.validTo > (t.validFrom ?? '')));
 
   const payrollHistory = payroll.filter(p => p.employeePn === emp.personalNumber)
     .sort((a, b) => b.year - a.year || b.month - a.month);
@@ -925,7 +826,9 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
         </div>
       </div>
 
-      <div className="flex gap-1 mb-4 border-b border-slate-200">
+      {loadError && <Card className="p-3 mb-4 border-red-200 bg-red-50 text-sm text-red-800">ისტორია ვერ ჩაიტვირთა: {loadError}</Card>}
+
+      <div className="flex gap-1 mb-4 overflow-x-auto border-b border-slate-200">
         {([
           ['basic', 'ძირითადი ინფო'],
           ['comp', 'კომპენსაცია'],
@@ -934,7 +837,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
           ['payroll', 'ხელფასების ისტორია'],
         ] as [Tab, string][]).map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-[2px] ${tab === k ? 'border-teal-700 text-teal-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
+            className={`shrink-0 px-4 py-2 text-sm font-medium border-b-2 ${tab === k ? 'border-teal-700 text-teal-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
             {label}
           </button>
         ))}
@@ -965,9 +868,9 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
                 onChange={e => setProfileDraft(prev => ({ ...prev, phone: e.target.value }))} />
             </Field>
             <Field label="როლი">
-              <Select value={profileDraft.role} disabled={!canChangeRole(actor.role) || !!emp.pendingRole}
+              <Select value={profileDraft.role} disabled={!canChangeRole}
                 onChange={e => setProfileDraft(prev => ({ ...prev, role: e.target.value as Role }))}>
-                {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+                {[...new Set([emp.role, ...manageableRoles(actor.role)])].map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </Select>
             </Field>
             <Field label="IBAN">
@@ -988,7 +891,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
           </div>
           {canEditThis && (
             <div className="flex justify-end pt-2">
-              <Button onClick={() => saveProfile()}>შენახვა</Button>
+              <Button onClick={() => saveProfile()} disabled={saving}>{saving ? 'ინახება...' : 'შენახვა'}</Button>
             </div>
           )}
         </Card>
@@ -996,7 +899,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
         <Card>
           <div className="flex items-center justify-between p-5 border-b border-slate-200">
             <div className="text-sm font-medium text-slate-700">დასაქმების ისტორია</div>
-            {canEdit(actor.role) && (
+            {canEditThis && (
               <Button
                 onClick={() => setPeriodModal({ kind: 'new' })}
                 disabled={hasOpenPeriod}
@@ -1017,7 +920,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
                     <Td>{p.leaveReason || '—'}</Td>
                     <Td className="text-xs text-slate-500">{p.comment}</Td>
                     <Td>
-                      {canEdit(actor.role) && (
+                      {canEditThis && (
                         <button className="p-1.5 rounded hover:bg-slate-100" onClick={() => setPeriodModal({ kind: 'edit', period: p })}>
                           <Pencil size={14} />
                         </button>
@@ -1038,25 +941,25 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
             <div className="text-sm font-medium text-slate-700">კომპენსაციის ტიპი</div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={profileDraft.hasFixedSalary}
-                disabled={!canSetFixedSalary(actor.role)}
+                disabled={!canSetSalary}
                 onChange={e => setProfileDraft(prev => ({ ...prev, hasFixedSalary: e.target.checked }))} />
               ფიქსირებული ხელფასი
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={profileDraft.hasPerVisit}
-                disabled={!canSetFixedSalary(actor.role)}
+                disabled={!canSetSalary}
                 onChange={e => setProfileDraft(prev => ({ ...prev, hasPerVisit: e.target.checked }))} />
               ვიზიტზე დაფუძნებული
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={profileDraft.hasBonus}
-                disabled={!canSetFixedSalary(actor.role)}
+                disabled={!canSetSalary}
                 onChange={e => setProfileDraft(prev => ({ ...prev, hasBonus: e.target.checked }))} />
               ბონუსი
             </label>
-            {canSetFixedSalary(actor.role) && (
+            {canSetSalary && (
               <div className="flex justify-end pt-2">
-                <Button onClick={() => saveProfile()}>შენახვა</Button>
+                <Button onClick={() => saveProfile()} disabled={saving}>{saving ? 'ინახება...' : 'შენახვა'}</Button>
               </div>
             )}
           </Card>
@@ -1064,7 +967,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
           <Card>
             <div className="flex items-center justify-between p-4 border-b border-slate-200">
               <div className="font-medium text-slate-700">ფიქსირებული ხელფასის ისტორია</div>
-              {canSetFixedSalary(actor.role) && (
+              {canSetSalary && (
                 <Button onClick={() => setSalaryModal(true)}><Plus size={14} /> ახალი ფიქსირებული ხელფასი</Button>
               )}
             </div>
@@ -1078,7 +981,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
                       <Td className="text-xs">{v.validTo ? formatDateKa(v.validTo) : '…'}</Td>
                       <Td className="font-medium">{v.amount.toFixed(2)}</Td>
                       <Td className="text-slate-600">{v.comment || '—'}</Td>
-                      <Td className="font-mono text-xs">{v.createdBy ?? '—'}</Td>
+                      <Td>{employees.find(e => e.id === v.createdBy)?.fullName ?? '—'}</Td>
                     </tr>
                   ))}
                 </tbody>
@@ -1096,9 +999,9 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
               <tbody>
                 {empTariffs.map((t: Tariff) => (
                   <tr key={t.id}>
-                    <Td>{t.programCode}</Td>
-                    <Td>{t.funderCode}</Td>
-                    <Td>{t.statusCode}</Td>
+                    <Td>{refName(programs, t.programCode)}</Td>
+                    <Td>{refName(funders, t.funderCode)}</Td>
+                    <Td>{refName(statuses, t.statusCode)}</Td>
                     <Td className="font-medium">{t.price.toFixed(2)}</Td>
                     <Td className="text-xs">{formatDateKa(t.validFrom)}</Td>
                     <Td className="text-xs">{t.validTo ? formatDateKa(t.validTo) : '…'}</Td>
@@ -1152,15 +1055,6 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
         </Card>
       )}
 
-      {roleModal && (
-        <RoleChangeModal newRole={roleModal} onClose={() => setRoleModal(null)}
-          onConfirm={async () => {
-            const eff = firstOfNextMonth();
-            await savePatch({ pendingRole: roleModal, statusChangeEffective: eff });
-            setRoleModal(null);
-          }} />
-      )}
-
       {periodModal && (
         <EmploymentPeriodModal
           kind={periodModal.kind}
@@ -1179,10 +1073,11 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
             const hist = await api.getFixedSalaryHistory(emp.id);
             setFsv(hist);
             if (saved) upsertEmployee(saved);
+            setProfileDraft(prev => ({ ...prev, hasFixedSalary: true }));
             notify('ok', 'დამატებულია');
             setSalaryModal(false);
           } catch (e) {
-            notify('err', e instanceof Error ? e.message : 'შეცდომა');
+            notify('err', errorText(e));
           }
         }} />
       )}
@@ -1205,6 +1100,7 @@ function EmployeeFormModal({
   onClose: () => void;
   onSave: (form: EmployeeForm) => Promise<void>;
 }) {
+  const actor = useActor();
   const [form, setForm] = useState<EmployeeForm>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1227,12 +1123,6 @@ function EmployeeFormModal({
       resetPersonLookup();
       return;
     }
-    if (!isSupabaseConfigured) {
-      setPersonLookupState('error');
-      setPersonLookupMessage('RS.GE რეესტრის ძებნა არ არის კონფიგურირებული. სახელი და გვარი შეიყვანეთ ხელით.');
-      return;
-    }
-
     const requestId = ++lookupRequestId.current;
     setPersonLookupState('loading');
     setPersonLookupMessage('მიმდინარეობს RS.GE რეესტრში ძებნა...');
@@ -1322,7 +1212,7 @@ function EmployeeFormModal({
           </Field>
           <Field label="როლი">
             <Select value={form.role} onChange={e => update('role', e.target.value as Role)}>
-              {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+              {manageableRoles(actor.role).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
           </Field>
           <Field label="სახელი *">
@@ -1347,7 +1237,7 @@ function EmployeeFormModal({
             საპენსიოში ჩართულობა
           </label>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.hasFixedSalary} onChange={e => update('hasFixedSalary', e.target.checked)} />
+            <input type="checkbox" checked={form.hasFixedSalary} disabled={!canSetFixedSalary(actor.role)} onChange={e => update('hasFixedSalary', e.target.checked)} />
             ფიქსირებული ხელფასი
           </label>
           <label className="flex items-center gap-2">
@@ -1355,7 +1245,7 @@ function EmployeeFormModal({
             ვიზიტზე დაფუძნებული
           </label>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={form.hasBonus} onChange={e => update('hasBonus', e.target.checked)} />
+            <input type="checkbox" checked={form.hasBonus} disabled={!canSetFixedSalary(actor.role)} onChange={e => update('hasBonus', e.target.checked)} />
             ბონუსი
           </label>
         </div>
@@ -1369,7 +1259,7 @@ function EmployeeFormModal({
             try {
               await onSave(form);
             } catch (e) {
-              setError(e instanceof Error ? e.message : 'შეცდომა');
+              setError(errorText(e));
             } finally {
               setBusy(false);
             }
@@ -1397,7 +1287,7 @@ function EmploymentPeriodModal({
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
-  const [hireDate, setHireDate] = useState(period?.hireDate ?? new Date().toISOString().slice(0, 10));
+  const [hireDate, setHireDate] = useState(period?.hireDate ?? todayIso());
   const [leaveDate, setLeaveDate] = useState(period?.leaveDate ?? '');
   const [leaveReason, setLeaveReason] = useState(period?.leaveReason ?? '');
   const [comment, setComment] = useState(period?.comment ?? '');
@@ -1413,15 +1303,6 @@ function EmploymentPeriodModal({
   const submit = async () => {
     const validation = validate();
     if (validation) return setError(validation);
-
-    if (kind === 'new') {
-      const existing = await api.getEmploymentPeriods(employeeId);
-      const open = existing.find(p => p.leaveDate === null);
-      if (open) {
-        setError('ახალი პერიოდის დამატებამდე მიმდინარე პერიოდს მიუთითეთ დასრულების თარიღი');
-        return;
-      }
-    }
 
     setBusy(true);
     setError('');
@@ -1444,7 +1325,7 @@ function EmploymentPeriodModal({
       }
       await onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'შეცდომა');
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -1486,60 +1367,15 @@ function EmploymentPeriodModal({
   );
 }
 
-void LeaveModal;
-
-function LeaveModal({ onClose, onSave }: { onClose: () => void; onSave: (date: string) => Promise<void> }) {
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal title="წამოსვლის თარიღი" onClose={onClose}>
-      <div className="space-y-3">
-        <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-md px-3 py-2 leading-5">
-          თანამშრომელს რჩება სრული უფლება წამოსვლის თვის ბოლომდე. მომდევნო თვის ბოლომდე — მხოლოდ ნახვის უფლება. მერე წვდომა წყდება.
-        </div>
-        <Field label="წამოსვლის თარიღი"><Input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field>
-        <div className="flex gap-2 justify-end pt-2">
-          <Button variant="secondary" onClick={onClose} disabled={busy}>გაუქმება</Button>
-          <Button variant="danger" disabled={busy} onClick={async () => { setBusy(true); await onSave(date); setBusy(false); }}>
-            დადასტურება
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function RoleChangeModal({ newRole, onClose, onConfirm }: { newRole: Role; onClose: () => void; onConfirm: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const effective = firstOfNextMonth();
-  return (
-    <Modal title="როლის ცვლილება" onClose={onClose}>
-      <div className="space-y-3">
-        <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-md px-3 py-2 leading-5">
-          როლის ცვლილება მოქმედებს მომდევნო კალენდარული თვის 1 რიცხვიდან. მიმდინარე თვე იხურება ძველი როლით.
-        </div>
-        <div className="text-sm">ახალი როლი: <span className="font-medium">{ROLE_LABEL[newRole]}</span></div>
-        <div className="text-sm">ეფექტური: <span className="font-mono">{effective}</span></div>
-        <div className="flex gap-2 justify-end pt-2">
-          <Button variant="secondary" onClick={onClose} disabled={busy}>გაუქმება</Button>
-          <Button disabled={busy} onClick={async () => { setBusy(true); await onConfirm(); setBusy(false); }}>
-            დადასტურება
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 function FixedSalaryModal({ onClose, onSave }: { onClose: () => void; onSave: (d: { amount: number; validFrom: string; comment: string }) => Promise<void> }) {
   const [amount, setAmount] = useState(0);
-  const [validFrom, setValidFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [validFrom, setValidFrom] = useState(todayIso());
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   return (
     <Modal title="ახალი ფიქსირებული ხელფასი" onClose={onClose}>
       <div className="space-y-3">
-        <Field label="თანხა"><Input type="number" value={amount} onChange={e => setAmount(+e.target.value)} /></Field>
+        <Field label="თანხა"><Input type="number" min={0} step="0.01" value={amount || ''} onChange={e => setAmount(+e.target.value)} /></Field>
         <Field label="ძალაშია თარიღიდან"><DatePicker value={validFrom} onChange={setValidFrom} /></Field>
         <Field label="კომენტარი *"><Input value={comment} onChange={e => setComment(e.target.value)} placeholder="სავალდებულო" /></Field>
         <div className="flex gap-2 justify-end pt-2">

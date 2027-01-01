@@ -7,11 +7,11 @@ import { downloadPlanTemplate, parsePlanExcel, type PlanExcelResult } from '../l
 import { usePlan } from '../lib/usePlan';
 import type { PlanLine, RefItem } from '../types';
 import { Button, Card, Empty, Input, PageHeader, Select, Table, Td, Th } from '../ui/primitives';
-import { Field, Modal } from './BasicScreens';
-import { MonthPicker } from './PlanReport';
+import { Field, Modal } from '../ui/shared';
+import { MonthPicker } from '../ui/MonthPicker';
+import { errorText } from '../lib/common';
 
 const nameOf = (list: RefItem[], code: string) => list.find(x => x.code === code)?.name || code;
-const message = (error: unknown) => (error instanceof Error ? error.message : 'შეცდომა');
 
 export function ManagerPlans() {
   const t = useT();
@@ -50,7 +50,7 @@ export function ManagerPlans() {
       reload();
       return true;
     } catch (error) {
-      setNotice({ ok: false, text: message(error) });
+      setNotice({ ok: false, text: errorText(error) });
       return false;
     } finally {
       setBusy(false);

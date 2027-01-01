@@ -3,37 +3,25 @@ import { useStore } from '../store';
 import { useT } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Report, ReportItem, Tariff } from '../types';
-import { Plus, Upload, Download, Copy, Trash2 } from 'lucide-react';
+import { Plus, Copy, Trash2 } from 'lucide-react';
 import * as api from '../lib/api';
-import { YEARS } from '../lib/months';
+import { MonthPicker } from '../ui/MonthPicker';
+import { ToastBar, useToast } from '../ui/shared';
+import { errorText } from '../lib/common';
 import { usePlan } from '../lib/usePlan';
-import { findPlanLine } from '../lib/comparison';
+import { findPlanLine, tariffsForMonth } from '../lib/comparison';
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
 
-export function MonthPicker({ year, month, setYear, setMonth }: { year: number; month: number; setYear: (y: number) => void; setMonth: (m: number) => void }) {
-  const t = useT();
-  return (
-    <div className="flex items-center gap-2">
-      <Select value={year} onChange={e => setYear(+e.target.value)}>
-        {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
-      </Select>
-      <Select value={month} onChange={e => setMonth(+e.target.value)}>
-        {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}
-      </Select>
-    </div>
-  );
-}
-
 export function SpecialistReport() {
   const t = useT();
-  const { reports, children, programs, funders, statuses, tariffs, currentUserPn, upsertReport, addAudit, addNotification, employees } = useStore();
+  const { reports, children, programs, funders, statuses, visitTimes, tariffs, currentUserPn, previewRole, upsertReport, employees } = useStore();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const pn = currentUserPn ?? '';
-  const user = employees.find(e => e.personalNumber === pn);
-  const isSpecialist = user?.role === 'specialist';
+  const isSpecialist = previewRole === 'specialist';
+  const { toast, notify } = useToast();
   const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : '');
   const targetPn = isSpecialist ? pn : selectedPn;
   const [saving, setSaving] = useState(false);
@@ -58,25 +46,39 @@ export function SpecialistReport() {
 
   const createNew = () => setReport({ id: uid(), year, month, employeePn: targetPn, state: 'draft', items: [] });
 
+  const monthTariffs = tariffsForMonth(tariffs, year, month).filter(x => x.personalNumber === targetPn);
+
+  // ფასი და ტარიფი ამ თვის მოქმედი ტარიფიდან მოდის, ძველი თვიდან არ გადმოდის
   const copyFromPrev = () => {
     const pm = month === 1 ? 12 : month - 1;
     const py = month === 1 ? year - 1 : year;
     const prev = reports.find(r => r.year === py && r.month === pm && r.employeePn === targetPn);
-    if (!prev) return;
-    const id = uid();
-    setReport({ id, year, month, employeePn: targetPn, state: 'draft', items: prev.items.map(i => ({ ...i, id: uid(), reportId: id })) });
+    if (!prev?.items.length) { notify('err', `${String(pm).padStart(2, '0')}.${py}-ის რეპორტი არ არის`); return; }
+    if (report?.items.length && !confirm('ამ თვის ჩაწერილი სტრიქონები წინა თვის სტრიქონებით ჩანაცვლდება. გავაგრძელოთ?')) return;
+    const id = report?.id ?? uid();
+    const items = prev.items.map(i => {
+      const tariff = monthTariffs.find(x => x.programCode === i.programCode && x.funderCode === i.funderCode && x.statusCode === i.statusCode);
+      return {
+        ...i, id: uid(), reportId: id, correctionMode: false, overridePrice: false,
+        tariffId: tariff?.id ?? null, price: tariff?.price ?? 0, visitTime: tariff?.visitTime ?? null,
+        ...(tariff ? {} : { programCode: '', funderCode: '', statusCode: '' }),
+      };
+    });
+    setReport({ id, year, month, employeePn: targetPn, state: report?.state ?? 'draft', items });
+    const missing = items.filter(i => !i.tariffId).length;
+    notify(missing ? 'err' : 'ok', missing ? `${missing} სტრიქონს ამ თვეში ტარიფი აღარ აქვს, აირჩიეთ თავიდან` : 'გადმოკოპირდა. შეამოწმეთ და შეინახეთ');
   };
 
-  const specialistTariffs = tariffs.filter(x => x.personalNumber === targetPn && x.active);
   const programName = (code: string) => programs.find(p => p.code === code)?.name ?? code;
   const funderName = (code: string) => funders.find(p => p.code === code)?.name ?? code;
   const statusName = (code: string) => statuses.find(p => p.code === code)?.name ?? code;
+  const visitTimeName = (code: string) => visitTimes.find(p => p.code === code)?.name || code;
   const findTariffForItem = (item: ReportItem) => {
     if (item.tariffId) {
-      const byId = specialistTariffs.find(x => x.id === item.tariffId);
+      const byId = monthTariffs.find(x => x.id === item.tariffId);
       if (byId) return byId;
     }
-    return specialistTariffs.find(x =>
+    return monthTariffs.find(x =>
       x.programCode === item.programCode &&
       x.funderCode === item.funderCode &&
       x.statusCode === item.statusCode &&
@@ -87,7 +89,7 @@ export function SpecialistReport() {
     programName(tariff.programCode),
     funderName(tariff.funderCode),
     statusName(tariff.statusCode),
-    tariff.visitTime || null,
+    tariff.visitTime ? visitTimeName(tariff.visitTime) : null,
     `${Number(tariff.price).toFixed(2)} ₾`,
   ].filter(Boolean).join(' · ');
   const addRow = () => report && setReport({
@@ -110,7 +112,7 @@ export function SpecialistReport() {
   const updateRow = (id: string, patch: Partial<ReportItem>) => report && setReport({ ...report, items: report.items.map(i => i.id === id ? { ...i, ...patch } : i) });
   const removeRow = (id: string) => report && setReport({ ...report, items: report.items.filter(i => i.id !== id) });
   const applyTariff = (id: string, tariffId: string) => {
-    const tariff = specialistTariffs.find(x => x.id === tariffId);
+    const tariff = monthTariffs.find(x => x.id === tariffId);
     if (!tariff) {
       updateRow(id, { tariffId: null, programCode: '', funderCode: '', statusCode: '', visitTime: null, price: 0, overridePrice: false });
       return;
@@ -134,13 +136,9 @@ export function SpecialistReport() {
       const saved = await api.saveReport(r);
       upsertReport(saved);
       setReport(saved);
-      addAudit({ actorPn: pn, action: `report_${state}`, entity: 'report', entityId: saved.id, details: {} });
-      if (state === 'submitted') {
-        const me = employees.find(e => e.personalNumber === pn);
-        if (me?.managerPn) addNotification({ recipientPn: me.managerPn, title: 'Report submitted', body: `${me.fullName} submitted ${year}-${month}` });
-      }
+      notify('ok', state === 'submitted' ? 'რეპორტი გაიგზავნა' : 'შენახულია');
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'რეპორტი ვერ შეინახა');
+      notify('err', errorText(error));
     } finally {
       setSaving(false);
     }
@@ -163,16 +161,14 @@ export function SpecialistReport() {
       }))
   );
   // იგივე წესს ბაზაც ამოწმებს (save_report)
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = previewRole === 'admin';
   const canEditReport = isAdmin || (targetPn === pn && (!report || report.state === 'draft' || report.state === 'in_correction'));
 
   return (
     <div>
       <PageHeader title={t('reports')} actions={
         <>
-          <Button variant="secondary"><Download size={16} /> {t('download_template')}</Button>
-          <Button variant="secondary"><Upload size={16} /> {t('upload_excel')}</Button>
-          <Button variant="secondary" onClick={copyFromPrev} disabled={!canEditReport}><Copy size={16} /> {t('previous_month')}</Button>
+          <Button variant="secondary" onClick={copyFromPrev} disabled={!canEditReport || !targetPn}><Copy size={16} /> {t('previous_month')}</Button>
         </>
       } />
       <Card className="p-4 mb-4 flex items-center gap-3 flex-wrap">
@@ -198,7 +194,7 @@ export function SpecialistReport() {
                   <Td>{children.find(c => c.personalNumber === line.childPn)?.fullName ?? line.childPn}</Td>
                   <Td>{programName(line.programCode)}</Td>
                   <Td>{funderName(line.funderCode)}</Td>
-                  <Td>{line.visitTime}</Td>
+                  <Td>{visitTimeName(line.visitTime)}</Td>
                   <Td className="font-medium">{line.visits}</Td>
                   <Td className={mine > line.visits ? 'font-medium text-red-600' : ''}>{mine}{mine > line.visits ? ' — გეგმაზე მეტია' : ''}</Td>
                 </tr>
@@ -241,13 +237,13 @@ export function SpecialistReport() {
                     <Td>
                       <Select value={selectedTariff?.id ?? ''} onChange={e => applyTariff(item.id, e.target.value)} className="min-w-72">
                         <option value="">{t('dash_placeholder')}</option>
-                        {specialistTariffs.map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}
+                        {monthTariffs.map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}
                       </Select>
                     </Td>
                     <Td className="text-sm font-medium">{item.programCode ? programName(item.programCode) : '—'}</Td>
                     <Td className="text-sm">{item.funderCode ? funderName(item.funderCode) : '—'}</Td>
                     <Td className="text-sm">{item.statusCode ? statusName(item.statusCode) : '—'}</Td>
-                    <Td className="text-sm">{item.visitTime || selectedTariff?.visitTime || '—'}</Td>
+                    <Td className="text-sm">{visitTimeName(item.visitTime || selectedTariff?.visitTime || '') || '—'}</Td>
                     <Td><Input type="number" min={0} value={item.visits} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" /></Td>
                     <Td className="text-sm font-medium">{Number(item.price || 0).toFixed(2)} ₾</Td>
                     <Td className="text-sm font-medium">{total.toFixed(2)} ₾</Td>
@@ -284,18 +280,7 @@ export function SpecialistReport() {
           <div className="text-xs text-slate-500 mt-2">{t('prices_not_displayed')}</div>
         </Card>
       )}
-    </div>
-  );
-}
-
-export function PreviousMonthCopy() {
-  const t = useT();
-  return (
-    <div>
-      <PageHeader title={t('previous_month')} subtitle={t('previous_month_hint')} />
-      <Card className="p-8 text-center text-slate-500 text-sm">
-        {t('previous_month_inline')}
-      </Card>
+      <ToastBar toast={toast} />
     </div>
   );
 }

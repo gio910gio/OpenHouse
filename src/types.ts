@@ -1,6 +1,6 @@
 export type Role = 'specialist' | 'manager' | 'director' | 'administrator' | 'admin';
 
-export type UserStatus = 'active' | 'inactive' | 'blocked';
+type UserStatus = 'active' | 'inactive' | 'blocked';
 
 export interface Employee {
   id: string;
@@ -34,15 +34,6 @@ export interface Employee {
   hasFixedSalary?: boolean;
   hasPerVisit?: boolean;
   hasBonus?: boolean;
-}
-
-export interface EmployeeEmploymentPeriod {
-  id: string;
-  employeeId: string;
-  startDate: string;        // ISO date (YYYY-MM-DD)
-  endDate: string | null;   // null = მიმდინარე ღია პერიოდი
-  reason?: string;
-  closedBy?: string | null; // actor pn that closed this period
 }
 
 export interface FixedSalaryVersion {
@@ -79,7 +70,6 @@ export interface Child {
   email?: string;
   address?: string;
   note?: string;
-  lastVisitDate?: string | null;
   lastVisitMonth?: string | null;
   isForeigner?: boolean;
   computedStatus?: 'active' | 'passive' | 'suspended';
@@ -179,31 +169,4 @@ export interface PayrollEntry {
   net: number;
   manual: boolean;
   comment: string;
-}
-
-export interface MonthClosing {
-  year: number;
-  month: number;
-  closed: boolean;
-  closedAt?: string;
-  closedBy?: string;
-}
-
-export interface AuditEntry {
-  id: string;
-  actorPn: string;
-  action: string;
-  entity: string;
-  entityId: string;
-  details: Record<string, unknown>;
-  createdAt: string;
-}
-
-export interface Notification {
-  id: string;
-  recipientPn: string;
-  title: string;
-  body: string;
-  read: boolean;
-  createdAt: string;
 }

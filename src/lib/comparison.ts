@@ -13,8 +13,24 @@ export function findPlanLine(lines: PlanLine[], item: Pick<ReportItem, 'childPn'
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
+const tariffKey = (t: Tariff) => [t.personalNumber, t.programCode, t.funderCode, t.statusCode].join('|');
+
+/** კონკრეტულ თვეში მოქმედი ტარიფები: ტარიფი მოქმედებს იმ თვიდან, რომელშიც ხვდება valid_from. */
+export function tariffsForMonth(versions: Tariff[], year: number, month: number): Tariff[] {
+  const target = `${year}-${String(month).padStart(2, '0')}`;
+  const best = new Map<string, Tariff>();
+  for (const t of versions) {
+    const from = t.validFrom ?? '';
+    if (from.slice(0, 7) > target || (t.validTo && t.validTo <= from)) continue;
+    const current = best.get(tariffKey(t));
+    if (!current || from > (current.validFrom ?? '')) best.set(tariffKey(t), t);
+  }
+  return [...best.values()];
+}
+
 /** ერთ ბავშვზე ყველა სპეციალისტის ვიზიტი ჯამდება და ისე დარდება გეგმას. დრაფტი არ მონაწილეობს. */
-export function compareMonth(year: number, month: number, reports: Report[], lines: PlanLine[], tariffs: Tariff[], newId: () => string): Deviation[] {
+export function compareMonth(year: number, month: number, reports: Report[], lines: PlanLine[], versions: Tariff[], newId: () => string): Deviation[] {
+  const tariffs = tariffsForMonth(versions, year, month);
   const rows = reports
     .filter(r => r.year === year && r.month === month && r.state !== 'draft')
     .flatMap(r => r.items.map(item => ({ employeePn: r.employeePn, item, line: findPlanLine(lines, item) })));

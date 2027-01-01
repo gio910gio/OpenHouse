@@ -16,11 +16,3 @@ const unconfiguredSupabase = {
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
   : unconfiguredSupabase;
-
-export async function testConnection(): Promise<{ ok: boolean; table: string; count: number | null; error?: string }> {
-  const { count, error } = await supabase
-    .from('employees')
-    .select('*', { count: 'exact', head: true });
-  if (error) return { ok: false, table: 'employees', count: null, error: error.message };
-  return { ok: true, table: 'employees', count: count ?? 0 };
-}

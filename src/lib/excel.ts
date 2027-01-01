@@ -104,10 +104,30 @@ function normKey(k: string): string {
   return CHILDREN_HEADER_ALIASES[normalized] ?? normalized;
 }
 
+/** თარიღი → YYYY-MM-DD; null — ვერ წაიკითხა. ტექსტი: 2018-03-12, 12.03.2018 ან 12/03/2018 (ჯერ დღე, მერე თვე). */
+function dateCell(v: unknown): string | null {
+  const iso = (y: number, m: number, d: number) => {
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return date.getUTCMonth() === m - 1 && date.getUTCDate() === d && y >= 1900 && y <= 2100 ? date.toISOString().slice(0, 10) : null;
+  };
+  if (v instanceof Date) {
+    // Excel-ის თარიღი ადგილობრივი შუაღამეა (ზოგჯერ რამდენიმე წამით ადრე); toISOString წინა დღეს აჩვენებდა
+    const noon = new Date(v.getTime() + 12 * 3600 * 1000);
+    return Number.isNaN(noon.getTime()) ? null : iso(noon.getFullYear(), noon.getMonth() + 1, noon.getDate());
+  }
+  const text = String(v ?? '').trim();
+  const ymd = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+  if (ymd) return iso(+ymd[1], +ymd[2], +ymd[3]);
+  const dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(text);
+  return dmy ? iso(+dmy[3], +dmy[2], +dmy[1]) : null;
+}
+
+const DATE_HINT = 'თარიღი არასწორია; ჩაწერეთ 2018-03-12 ან 12.03.2018';
+const PN_HINT = 'პირადი ნომერი 11 ციფრი უნდა იყოს (თუ 0-ით იწყება, უჯრა ტექსტად დააყენეთ)';
+
 function cellStr(v: unknown): string {
   if (v === null || v === undefined) return '';
-  // Excel dates may come as Date or serial; convert sensibly.
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (v instanceof Date) return dateCell(v) ?? '';
   return String(v).trim();
 }
 
@@ -119,16 +139,17 @@ function parseBool(v: unknown): boolean | undefined {
   return undefined;
 }
 
-export async function parseChildrenExcel(file: File): Promise<ParseResult> {
+export async function parseChildrenExcel(file: File, existingPns: Set<string>): Promise<ParseResult> {
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array', cellDates: true });
   const sheetName = wb.SheetNames[0];
   const ws = sheetName ? wb.Sheets[sheetName] : null;
-  if (!ws) return { rows: [], errors: [{ row: 0, message: 'Sheet not found' }] };
+  if (!ws) return { rows: [], errors: [{ row: 0, message: 'ფაილში ფურცელი ვერ მოიძებნა' }] };
 
   const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
   const rows: ParsedChildRow[] = [];
   const errors: ParseError[] = [];
+  const seen = new Set<string>();
 
   json.forEach((raw, i) => {
     const rowNumber = i + 2; // +1 for 1-indexed, +1 for header
@@ -139,14 +160,14 @@ export async function parseChildrenExcel(file: File): Promise<ParseResult> {
     if (!pn) {
       // Skip silently if entire row is blank, else error
       const anyOther = CHILDREN_CANONICAL_HEADER.slice(1).some(h => cellStr(n[h]) !== '');
-      if (anyOther) errors.push({ row: rowNumber, message: 'personal_number ცარიელია' });
+      if (anyOther) errors.push({ row: rowNumber, message: 'პირადი ნომერი ცარიელია' });
       return;
     }
 
     const row: ParsedChildRow = { rowNumber, personalNumber: pn };
     const first = cellStr(n.first_name); if (first) row.firstName = first;
     const last  = cellStr(n.last_name);  if (last)  row.lastName  = last;
-    const bd    = cellStr(n.birth_date); if (bd)    row.birthDate = bd;
+    const bd    = dateCell(n.birth_date); if (bd)   row.birthDate = bd;
     const pa    = cellStr(n.parent_name);if (pa)    row.parentName = pa;
     const ph    = cellStr(n.phone);      if (ph)    row.phone     = ph;
     const ad    = cellStr(n.address);    if (ad)    row.address   = ad;
@@ -161,17 +182,17 @@ export async function parseChildrenExcel(file: File): Promise<ParseResult> {
     if (!pnOk) {
       errors.push({
         row: rowNumber,
-        message: `personal_number: ${isForeign ? '5-20 სიმბოლო (ციფრები/ასოები/dash)' : '11 ციფრი'}`,
+        message: isForeign ? 'უცხოელის ნომერი: 5-20 სიმბოლო (ინგლისური ასოები, ციფრები, ტირე)' : PN_HINT,
       });
       return;
     }
-    if (row.birthDate) {
-      const d = new Date(row.birthDate);
-      if (isNaN(d.getTime())) {
-        errors.push({ row: rowNumber, message: 'birth_date: არასწორი ფორმატი (YYYY-MM-DD)' });
-        return;
-      }
+    if (seen.has(pn)) { errors.push({ row: rowNumber, message: `პირადი ნომერი ფაილში მეორდება: ${pn}` }); return; }
+    seen.add(pn);
+    if (!existingPns.has(pn) && (!row.firstName || !row.lastName)) {
+      errors.push({ row: rowNumber, message: 'ახალ ბავშვს სახელი და გვარი სჭირდება' });
+      return;
     }
+    if (cellStr(n.birth_date) && !row.birthDate) { errors.push({ row: rowNumber, message: `დაბადების ${DATE_HINT}` }); return; }
     rows.push(row);
   });
 
@@ -221,7 +242,6 @@ export function applyChildrenUpsert(existing: Child[], parsed: ParsedChildRow[])
         address: p.address,
         note: p.note,
         isForeigner: p.isForeigner ?? false,
-        lastVisitDate: null,
         computedStatus: 'suspended',
         active: false,
       });
@@ -311,17 +331,12 @@ function parseAccountStatus(v: unknown): Employee['accountStatus'] | undefined {
   return (ACCOUNT_STATUSES as string[]).includes(s) ? (s as Employee['accountStatus']) : undefined;
 }
 
-function isValidDateString(v: string): boolean {
-  const d = new Date(v);
-  return !Number.isNaN(d.getTime());
-}
-
 export async function parseEmployeesExcel(file: File): Promise<{ rows: ParsedEmployeeRow[]; errors: ParseError[] }> {
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array', cellDates: true });
   const sheetName = wb.SheetNames[0];
   const ws = sheetName ? wb.Sheets[sheetName] : null;
-  if (!ws) return { rows: [], errors: [{ row: 0, message: 'Sheet not found' }] };
+  if (!ws) return { rows: [], errors: [{ row: 0, message: 'ფაილში ფურცელი ვერ მოიძებნა' }] };
 
   const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
   const rows: ParsedEmployeeRow[] = [];
@@ -336,16 +351,16 @@ export async function parseEmployeesExcel(file: File): Promise<{ rows: ParsedEmp
     const pn = cellStr(n.personal_number);
     if (!pn) {
       const anyOther = EMPLOYEE_CANONICAL_HEADER.slice(1).some(h => cellStr(n[h]) !== '');
-      if (anyOther) errors.push({ row: rowNumber, message: 'personal_number ცარიელია' });
+      if (anyOther) errors.push({ row: rowNumber, message: 'პირადი ნომერი ცარიელია' });
       return;
     }
 
     if (!/^\d{11}$/.test(pn)) {
-      errors.push({ row: rowNumber, message: 'personal_number: 11 ციფრი' });
+      errors.push({ row: rowNumber, message: PN_HINT });
       return;
     }
     if (seen.has(pn)) {
-      errors.push({ row: rowNumber, message: `დუბლირებული personal_number: ${pn}` });
+      errors.push({ row: rowNumber, message: `პირადი ნომერი ფაილში მეორდება: ${pn}` });
       return;
     }
     seen.add(pn);
@@ -356,13 +371,13 @@ export async function parseEmployeesExcel(file: File): Promise<{ rows: ParsedEmp
     const email = cellStr(n.email); if (email) row.email = email;
     const phone = cellStr(n.phone); if (phone) row.phone = phone;
     const iban = cellStr(n.iban); if (iban) row.iban = iban;
-    const hireDate = cellStr(n.hire_date); if (hireDate) row.hireDate = hireDate;
-    const leaveDate = cellStr(n.leave_date); if (leaveDate) row.leaveDate = leaveDate;
+    const hireDate = dateCell(n.hire_date); if (hireDate) row.hireDate = hireDate;
+    const leaveDate = dateCell(n.leave_date); if (leaveDate) row.leaveDate = leaveDate;
 
     if (cellStr(n.role)) {
       const role = parseRole(n.role);
       if (!role) {
-        errors.push({ row: rowNumber, message: `role: დასაშვებია ${ROLES.join(', ')}` });
+        errors.push({ row: rowNumber, message: `როლი: დასაშვებია ${Object.keys(ROLE_VALUE_ALIASES).join(', ')}` });
         return;
       }
       row.role = role;
@@ -370,7 +385,7 @@ export async function parseEmployeesExcel(file: File): Promise<{ rows: ParsedEmp
     if (cellStr(n.account_status)) {
       const accountStatus = parseAccountStatus(n.account_status);
       if (!accountStatus) {
-        errors.push({ row: rowNumber, message: `account_status: დასაშვებია ${ACCOUNT_STATUSES.join(', ')}` });
+        errors.push({ row: rowNumber, message: 'სტატუსი: დასაშვებია აქტიური, წამოსვლის პერიოდი, არააქტიური' });
         return;
       }
       row.accountStatus = accountStatus;
@@ -382,27 +397,27 @@ export async function parseEmployeesExcel(file: File): Promise<{ rows: ParsedEmp
     const bonus = parseBool(n.has_bonus); if (bonus !== undefined) row.hasBonus = bonus;
 
     if (cellStr(n.pension_enrolled) && pension === undefined) {
-      errors.push({ row: rowNumber, message: 'pension_enrolled: true/false ან კი/არა' });
+      errors.push({ row: rowNumber, message: 'საპენსიო: ჩაწერეთ კი ან არა' });
       return;
     }
     if (cellStr(n.has_fixed_salary) && fixed === undefined) {
-      errors.push({ row: rowNumber, message: 'has_fixed_salary: true/false ან კი/არა' });
+      errors.push({ row: rowNumber, message: 'ფიქსირებული ხელფასი: ჩაწერეთ კი ან არა' });
       return;
     }
     if (cellStr(n.has_per_visit) && perVisit === undefined) {
-      errors.push({ row: rowNumber, message: 'has_per_visit: true/false ან კი/არა' });
+      errors.push({ row: rowNumber, message: 'ვიზიტზე ანაზღაურება: ჩაწერეთ კი ან არა' });
       return;
     }
     if (cellStr(n.has_bonus) && bonus === undefined) {
-      errors.push({ row: rowNumber, message: 'has_bonus: true/false ან კი/არა' });
+      errors.push({ row: rowNumber, message: 'ბონუსი: ჩაწერეთ კი ან არა' });
       return;
     }
-    if (row.hireDate && !isValidDateString(row.hireDate)) {
-      errors.push({ row: rowNumber, message: 'hire_date: არასწორი ფორმატი (YYYY-MM-DD)' });
+    if (cellStr(n.hire_date) && !row.hireDate) {
+      errors.push({ row: rowNumber, message: `დაქირავების ${DATE_HINT}` });
       return;
     }
-    if (row.leaveDate && !isValidDateString(row.leaveDate)) {
-      errors.push({ row: rowNumber, message: 'leave_date: არასწორი ფორმატი (YYYY-MM-DD)' });
+    if (cellStr(n.leave_date) && !row.leaveDate) {
+      errors.push({ row: rowNumber, message: `წასვლის ${DATE_HINT}` });
       return;
     }
 

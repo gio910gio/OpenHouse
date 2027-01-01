@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useStore } from '../store';
 import { useT } from '../i18n';
-import { YEARS } from '../lib/months';
 import { Card, PageHeader, Button, Select, Badge, Table, Th, Td, Empty, Input } from '../ui/primitives';
-import { Field, Modal } from './BasicScreens';
-import type { Deviation, DeviationKind } from '../types';
+import { Field, Modal, NotSavedBanner } from '../ui/shared';
+import { MonthPicker } from '../ui/MonthPicker';
+import { KIND_LABEL } from './Workflow';
+import type { Deviation } from '../types';
 
 function Placeholder({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -16,13 +17,6 @@ function Placeholder({ title, subtitle }: { title: string; subtitle?: string }) 
   );
 }
 
-const KIND_LABEL: Record<DeviationKind, string> = {
-  visits_gt_plan: 'deviation_visits_gt',
-  price_differs: 'deviation_price',
-  child_outside_plan: 'deviation_outside',
-  visits_lt_plan: 'deviation_visits_lt',
-};
-
 function stateBadge(state: Deviation['state']) {
   if (state === 'approved') return <Badge tone="green">დამტკიცებული</Badge>;
   if (state === 'rejected') return <Badge tone="red">უარყოფილი</Badge>;
@@ -31,7 +25,7 @@ function stateBadge(state: Deviation['state']) {
 
 export function DiscrepancyApproval() {
   const t = useT();
-  const { deviations, employees, children, currentUserPn, resolveDeviation } = useStore();
+  const { deviations, employees, children, previewRole, resolveDeviation } = useStore();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -39,8 +33,7 @@ export function DiscrepancyApproval() {
   const [decision, setDecision] = useState<{ dev: Deviation; action: 'approved' | 'rejected' } | null>(null);
   const [note, setNote] = useState('');
 
-  const actor = employees.find(e => e.personalNumber === currentUserPn);
-  const canDecide = actor?.role === 'director' || actor?.role === 'admin';
+  const canDecide = previewRole === 'manager' || previewRole === 'director' || previewRole === 'admin';
 
   const rows = useMemo(() => {
     return deviations
@@ -68,14 +61,10 @@ export function DiscrepancyApproval() {
         title="აცდენების დამტკიცება"
         subtitle="სავალდებულო გადახრები უნდა დამტკიცდეს ან დაბრუნდეს ჩასწორებაზე თვის დახურვამდე."
       />
+      <NotSavedBanner />
 
       <Card className="p-4 mb-4 flex flex-wrap items-center gap-3">
-        <Select value={year} onChange={e => setYear(+e.target.value)}>
-          {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
-        </Select>
-        <Select value={month} onChange={e => setMonth(+e.target.value)}>
-          {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{t('month')} {m}</option>)}
-        </Select>
+        <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
         <Select value={stateFilter} onChange={e => setStateFilter(e.target.value as typeof stateFilter)}>
           <option value="pending">მოლოდინში</option>
           <option value="rejected">უარყოფილი</option>
@@ -83,15 +72,9 @@ export function DiscrepancyApproval() {
           <option value="all">ყველა</option>
         </Select>
         <div className="ml-auto text-sm text-slate-600">
-          სავალდებულო pending: <span className="font-semibold text-slate-900">{pendingCount}</span>
+          გადასაწყვეტია: <span className="font-semibold text-slate-900">{pendingCount}</span>
         </div>
       </Card>
-
-      {!canDecide && (
-        <Card className="p-3 mb-4 border-amber-200 bg-amber-50 text-amber-800 text-sm">
-          ამ ეკრანზე გადაწყვეტილებას იღებს დირექტორი ან ადმინისტრატორი. შენ შეგიძლია ნახო აცდენები, მაგრამ დამტკიცება/უარყოფა შეზღუდულია.
-        </Card>
-      )}
 
       <Card>
         {rows.length === 0 ? <Empty text={t('no_data')} /> : (

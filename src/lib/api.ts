@@ -1,12 +1,6 @@
 import { supabase } from './supabase';
+import { cleanPhone, effectiveName, todayIso } from './common';
 import type { Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
-
-export function splitFullName(fullName: string): { first: string; last: string } {
-  const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return { first: '', last: '' };
-  if (parts.length === 1) return { first: parts[0], last: '' };
-  return { first: parts[0], last: parts.slice(1).join(' ') };
-}
 
 // ---------- auth ----------
 
@@ -18,6 +12,19 @@ export type SessionProfile = {
   accessOk: boolean;
   mustChangePassword: boolean;
 };
+
+/** ყველა სტრიქონი. Supabase ერთ პასუხში მაქსიმუმ 1000-ს აბრუნებს, დანარჩენს ჩუმად ჭრის. */
+async function fetchAll(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<Record<string, unknown>[]> {
+  const size = 1000;
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += size) {
+    const { data, error } = await page(from, from + size - 1);
+    if (error) throw error;
+    const batch = (data ?? []) as Record<string, unknown>[];
+    rows.push(...batch);
+    if (batch.length < size) return rows;
+  }
+}
 
 /** Edge function-ის გამოძახება; შეცდომისას ისვრის სერვერის ქართულ ტექსტს. */
 async function callFunction<T>(name: string, body: Record<string, unknown>): Promise<T> {
@@ -100,22 +107,16 @@ export async function lookupPersonByPersonalNumber(personalNumber: string): Prom
 }
 
 function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): Employee {
-  const dbFirst = (r.first_name as string | null) ?? '';
-  const dbLast = (r.last_name as string | null) ?? '';
-  const dbFull = (r.full_name as string | null) ?? '';
-  const computedAutoDisabled = shouldAutoDisable((r.leave_date as string | null) ?? null);
-  let firstName = dbFirst;
-  let lastName = dbLast;
-  if (!firstName && !lastName && dbFull) {
-    const split = splitFullName(dbFull);
-    firstName = split.first;
-    lastName = split.last;
-  }
-  const composed = (firstName || lastName) ? `${firstName} ${lastName}`.trim() : dbFull;
+  const fullName = (r.full_name as string | null) ?? '';
+  const { first: firstName, last: lastName } = effectiveName({
+    firstName: (r.first_name as string | null) ?? '', lastName: (r.last_name as string | null) ?? '', fullName,
+  });
+  const leaveDate = (r.leave_date as string | null) ?? null;
+  const accessEnded = hasAccessEnded(leaveDate);
   return {
     id: r.id as string,
     personalNumber: r.personal_number as string,
-    fullName: composed,
+    fullName: `${firstName} ${lastName}`.trim() || fullName,
     firstName,
     lastName,
     email: (r.email as string | null) ?? undefined,
@@ -127,16 +128,16 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
     manualDisabled: !!r.manual_disabled,
     manualDisabledAt: (r.manual_disabled_at as string | null) ?? null,
     manualDisabledBy: (r.manual_disabled_by as string | null) ?? null,
-    autoDisabled: !!r.auto_disabled || computedAutoDisabled,
-    autoDisabledAt: ((r.auto_disabled_at as string | null) ?? (computedAutoDisabled ? new Date().toISOString() : null)),
-    autoDisabledReason: ((r.auto_disabled_reason as string | null) ?? (computedAutoDisabled ? 'წასვლის შემდეგ წვდომის ვადა გავიდა' : null)),
+    autoDisabled: !!r.auto_disabled || accessEnded,
+    autoDisabledAt: (r.auto_disabled_at as string | null) ?? null,
+    autoDisabledReason: ((r.auto_disabled_reason as string | null) ?? (accessEnded ? 'წასვლის შემდეგ წვდომის ვადა გავიდა' : null)),
     role: (r.role as Role) ?? 'specialist',
     managerPn: r.manager_id ? pnById.get(r.manager_id as string) : undefined,
     active: !!r.active,
     mustChangePassword: !!r.must_change_password,
     hireDate: (r.hire_date as string | null) ?? null,
-    leaveDate: (r.leave_date as string | null) ?? null,
-    accountStatus: ((r.account_status as Employee['accountStatus']) ?? 'active'),
+    leaveDate,
+    accountStatus: accessEnded ? 'inactive' : ((r.account_status as Employee['accountStatus']) ?? 'active'),
     pensionEnrolled: !!r.pension_enrolled,
     iban: (r.iban as string | null) ?? null,
     pendingRole: ((r.pending_role as Role | null) ?? null),
@@ -159,8 +160,8 @@ async function mapEmployeeRow(r: Record<string, unknown>): Promise<Employee> {
 }
 
 function mapChild(r: Record<string, unknown>): Child {
-  const computedStatus = (r.computed_status as Child['computedStatus'] | null) ?? 'suspended';
   const lastVisitMonth = (r.last_visit_month as string | null) ?? null;
+  const computedStatus = childStatus(lastVisitMonth);
   return {
     id: r.id as string,
     personalNumber: r.personal_number as string,
@@ -171,12 +172,23 @@ function mapChild(r: Record<string, unknown>): Child {
     email: (r.email as string | null) ?? undefined,
     address: (r.address as string | null) ?? undefined,
     note: (r.note as string | null) ?? undefined,
-    lastVisitDate: lastVisitMonth,
     lastVisitMonth,
     isForeigner: !!r.is_foreigner,
     computedStatus,
     active: computedStatus === 'active',
   };
+}
+
+/**
+ * ბავშვის სტატუსი ბოლო ვიზიტის თვიდან: 2 თვემდე აქტიური, 3 — პასიური, მეტი ან არასდროს — შეჩერებული.
+ * ბაზაში შენახული სტატუსი მხოლოდ რეპორტის დახურვისას ახლდება, ამიტომ აქ დღევანდელი დღით ითვლება.
+ * იგივე წესი ბაზაში: compute_child_status_from().
+ */
+function childStatus(lastVisitMonth: string | null): NonNullable<Child['computedStatus']> {
+  if (!lastVisitMonth) return 'suspended';
+  const months = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7));
+  const diff = months(todayIso()) - months(lastVisitMonth);
+  return diff <= 2 ? 'active' : diff === 3 ? 'passive' : 'suspended';
 }
 
 /**
@@ -189,10 +201,9 @@ export function lastAccessDate(leaveDate?: string | null): string | null {
   return new Date(Date.UTC(+match[1], +match[2] + 1, 0)).toISOString().slice(0, 10);
 }
 
-function shouldAutoDisable(leaveDate?: string | null): boolean {
+function hasAccessEnded(leaveDate?: string | null): boolean {
   const last = lastAccessDate(leaveDate);
-  if (!last) return false;
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tbilisi' }) > last;
+  return !!last && todayIso() > last;
 }
 
 function mapRef(r: Record<string, unknown>): RefItem {
@@ -233,13 +244,6 @@ function mapPlanLine(r: Record<string, unknown>): PlanLine {
   };
 }
 
-export const DEFAULT_VISIT_TIMES: RefItem[] = [
-  { id: 'visit-time-60', code: '1 სთ', name: '1 სთ', state: 'active' },
-  { id: 'visit-time-45', code: '45 წთ', name: '45 წთ', state: 'active' },
-  { id: 'visit-time-40', code: '40 წთ', name: '40 წთ', state: 'active' },
-  { id: 'visit-time-30', code: '30 წთ', name: '30 წთ', state: 'active' },
-];
-
 function mapReportItem(r: Record<string, unknown>): ReportItem {
   return {
     id: r.id as string,
@@ -268,52 +272,19 @@ function mapReport(r: Record<string, unknown>, items: ReportItem[]): Report {
   };
 }
 
-export async function getEmployees(): Promise<Employee[]> {
-  const { data, error } = await supabase.from('employees').select('*').is('deleted_at', null).order('created_at');
-  if (error) throw error;
-  const rows = data ?? [];
-  void persistComputedAutoDisabled(rows);
+async function getEmployees(): Promise<Employee[]> {
+  const rows = await fetchAll((a, b) => supabase.from('employees').select('*').is('deleted_at', null).order('created_at').order('id').range(a, b));
   const pnById = new Map<string, string>(rows.map(r => [r.id as string, r.personal_number as string]));
   return rows.map(r => mapEmployee(r, pnById));
 }
 
-async function persistComputedAutoDisabled(rows: Record<string, unknown>[]) {
-  const idsToDisable = rows
-    .filter(r => !r.auto_disabled && shouldAutoDisable((r.leave_date as string | null) ?? null))
-    .map(r => r.id as string)
-    .filter(Boolean);
-  if (idsToDisable.length > 0) {
-    await supabase.from('employees').update({
-      auto_disabled: true,
-      auto_disabled_at: new Date().toISOString(),
-      auto_disabled_reason: 'წასვლის შემდეგ წვდომის ვადა გავიდა',
-    }).in('id', idsToDisable);
-  }
-
-  const idsToEnable = rows
-    .filter(r => r.auto_disabled && !shouldAutoDisable((r.leave_date as string | null) ?? null))
-    .map(r => r.id as string)
-    .filter(Boolean);
-  if (idsToEnable.length > 0) {
-    await supabase.from('employees').update({
-      auto_disabled: false,
-      auto_disabled_at: null,
-      auto_disabled_reason: null,
-    }).in('id', idsToEnable);
-  }
-}
-
-export async function getChildren(): Promise<Child[]> {
-  const { data, error } = await supabase.from('children').select('*').order('created_at');
-  if (error) throw error;
-  return (data ?? []).map(mapChild);
+async function getChildren(): Promise<Child[]> {
+  return (await fetchAll((a, b) => supabase.from('children').select('*').order('created_at').order('id').range(a, b))).map(mapChild);
 }
 
 /** სპეციალისტისთვის: ყველა ბავშვის მხოლოდ პ/ნ და სახელი, საკონტაქტო მონაცემების გარეშე. */
-export async function getChildrenBrief(): Promise<Child[]> {
-  const { data, error } = await supabase.rpc('children_brief');
-  if (error) throw error;
-  return ((data ?? []) as Record<string, unknown>[]).map(mapChild);
+async function getChildrenBrief(): Promise<Child[]> {
+  return (await fetchAll((a, b) => supabase.rpc('children_brief').order('id').range(a, b))).map(mapChild);
 }
 
 export type ColleagueVisit = { employeeName: string; childPn: string; programCode: string; visits: number };
@@ -329,49 +300,18 @@ export async function getColleagueVisits(year: number, month: number): Promise<C
   }));
 }
 
-export async function getPrograms(): Promise<RefItem[]> {
-  const { data, error } = await supabase.from('programs').select('*').order('created_at');
+export type RefKind = 'programs' | 'funders' | 'statuses' | 'visit_times';
+
+export async function getRefs(kind: RefKind): Promise<RefItem[]> {
+  const { data, error } = await supabase.from(kind).select('*').order('created_at');
   if (error) throw error;
   return (data ?? []).map(mapRef);
 }
 
-export async function getFunders(): Promise<RefItem[]> {
-  const { data, error } = await supabase.from('funders').select('*').order('created_at');
-  if (error) throw error;
-  return (data ?? []).map(mapRef);
-}
-
-export async function getStatuses(): Promise<RefItem[]> {
-  const { data, error } = await supabase.from('statuses').select('*').order('created_at');
-  if (error) throw error;
-  return (data ?? []).map(mapRef);
-}
-
-export async function getVisitTimes(): Promise<RefItem[]> {
-  const { data, error } = await supabase.from('visit_times').select('*').order('created_at');
-  if (error) return DEFAULT_VISIT_TIMES;
-  const rows = (data ?? []).map(mapRef);
-  return rows.length > 0 ? rows : DEFAULT_VISIT_TIMES;
-}
-
+/** ტარიფების ყველა ვერსია. მოქმედი — სადაც validTo ცარიელია; კონკრეტული თვისთვის — tariffsForMonth(). */
 export async function getTariffs(): Promise<Tariff[]> {
-  const { data, error } = await supabase.from('tariffs').select('*')
-    .is('valid_to', null)
-    .eq('active', true)
-    .order('valid_from', { ascending: false });
-  if (error) throw error;
-  return (data ?? []).map(mapTariff);
-}
-
-export async function getTariffHistory(key: { personalNumber: string; programCode: string; funderCode: string; statusCode: string }): Promise<Tariff[]> {
-  const { data, error } = await supabase.from('tariffs').select('*')
-    .eq('personal_number', key.personalNumber)
-    .eq('program_code', key.programCode)
-    .eq('funder_code', key.funderCode)
-    .eq('status_code', key.statusCode)
-    .order('valid_from', { ascending: false });
-  if (error) throw error;
-  return (data ?? []).map(mapTariff);
+  return (await fetchAll((a, b) => supabase.from('tariffs').select('*').eq('active', true)
+    .order('valid_from', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b))).map(mapTariff);
 }
 
 // ---------- manager plan ----------
@@ -391,15 +331,9 @@ function planError(error: { code?: string; message: string }): Error {
 }
 
 export async function getPlanLines(year: number, month: number): Promise<PlanLine[]> {
-  const pageSize = 1000; // Supabase ერთ პასუხში მეტს არ აბრუნებს
-  const lines: PlanLine[] = [];
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase.from('manager_plans').select('*')
-      .eq('year', year).eq('month', month).order('id').range(from, from + pageSize - 1);
-    if (error) throw planError(error);
-    lines.push(...(data ?? []).map(mapPlanLine));
-    if ((data ?? []).length < pageSize) return lines;
-  }
+  const rows = await fetchAll((a, b) => supabase.from('manager_plans').select('*')
+    .eq('year', year).eq('month', month).order('id').range(a, b));
+  return rows.map(mapPlanLine);
 }
 
 export async function isMonthClosed(year: number, month: number): Promise<boolean> {
@@ -432,27 +366,30 @@ export async function replaceMonthPlan(year: number, month: number, items: PlanI
 }
 
 export async function getReports(): Promise<Report[]> {
-  const [{ data: reportRows, error: reportsError }, { data: itemRows, error: itemsError }] = await Promise.all([
-    supabase.from('reports').select('*').order('year', { ascending: false }).order('month', { ascending: false }),
-    supabase.from('report_items').select('*').order('created_at'),
+  const [reportRows, itemRows] = await Promise.all([
+    fetchAll((a, b) => supabase.from('reports').select('*').order('year', { ascending: false }).order('month', { ascending: false }).order('id').range(a, b)),
+    fetchAll((a, b) => supabase.from('report_items').select('*').order('created_at').order('id').range(a, b)),
   ]);
-  if (reportsError) throw reportsError;
-  if (itemsError) throw itemsError;
 
   const itemsByReportId = new Map<string, ReportItem[]>();
-  for (const row of itemRows ?? []) {
+  for (const row of itemRows) {
     const item = mapReportItem(row);
     const list = itemsByReportId.get(item.reportId) ?? [];
     list.push(item);
     itemsByReportId.set(item.reportId, list);
   }
 
-  return (reportRows ?? []).map(row => mapReport(row, itemsByReportId.get(row.id as string) ?? []));
+  return reportRows.map(row => mapReport(row, itemsByReportId.get(row.id as string) ?? []));
 }
 
 export async function saveReport(r: Report): Promise<Report> {
-  const items = r.items
-    .filter(item => item.childPn && item.programCode && item.funderCode && item.statusCode)
+  // სრულად ცარიელი სტრიქონი გამოტოვდება; ნახევრად შევსებული ჩუმად არ იკარგება
+  const filled = r.items.filter(item => item.childPn || item.programCode || item.visits);
+  const bad = filled.findIndex(item => !item.childPn || !item.programCode || !item.funderCode || !item.statusCode
+    || !Number.isInteger(item.visits) || item.visits < 0 || (r.state === 'submitted' && item.visits < 1));
+  if (bad >= 0) throw new Error(`სტრიქონი ${bad + 1}: აირჩიეთ ბავშვი, ტარიფი და ჩაწერეთ ვიზიტების მთელი რიცხვი`);
+  if (r.state === 'submitted' && filled.length === 0) throw new Error('ცარიელი რეპორტი ვერ გაიგზავნება');
+  const items = filled
     .map(item => ({
       child_pn: item.childPn,
       tariff_id: item.tariffId || null,
@@ -481,16 +418,21 @@ export async function saveReport(r: Report): Promise<Report> {
   return mapReport(reportRow, (itemRows ?? []).map(mapReportItem));
 }
 
+export async function getPeople(role: Role) {
+  const [employees, children] = await Promise.all([getEmployees(), role === 'specialist' ? getChildrenBrief() : getChildren()]);
+  return { employees, children };
+}
+
 export async function loadBasics(role: Role) {
-  const [employees, children, programs, funders, statuses, visitTimes, tariffs] = await Promise.all([
-    getEmployees(), role === 'specialist' ? getChildrenBrief() : getChildren(), getPrograms(), getFunders(), getStatuses(), getVisitTimes(), getTariffs(),
+  const [people, programs, funders, statuses, visitTimes, tariffs] = await Promise.all([
+    getPeople(role), getRefs('programs'), getRefs('funders'), getRefs('statuses'), getRefs('visit_times'), getTariffs(),
   ]);
-  return { employees, children, programs, funders, statuses, visitTimes, tariffs };
+  return { ...people, programs, funders, statuses, visitTimes, tariffs };
 }
 
 // ---------- audit ----------
 
-export interface AuditArgs {
+interface AuditArgs {
   actorPn: string;
   action: string;
   entity: string;
@@ -525,7 +467,7 @@ export async function getAuditLogs(limit = 200): Promise<AuditRow[]> {
   }));
 }
 
-export async function createAuditLog(a: AuditArgs) {
+async function createAuditLog(a: AuditArgs) {
   const details: Record<string, unknown> = {};
   if (a.oldValue !== undefined) details.old = a.oldValue;
   if (a.newValue !== undefined) details.new = a.newValue;
@@ -558,7 +500,7 @@ export function canApprove(role: Role): boolean {
   return role === 'director' || role === 'admin';
 }
 
-export function initialRefState(role: Role): 'pending' | 'active' {
+function initialRefState(role: Role): 'pending' | 'active' {
   return role === 'director' || role === 'admin' ? 'active' : 'pending';
 }
 
@@ -571,19 +513,6 @@ async function managerIdForPn(pn: string | undefined): Promise<string | null> {
   return data?.id ?? null;
 }
 
-export async function isPnUnique(pn: string, excludeId?: string): Promise<boolean> {
-  const q = supabase.from('employees').select('id').eq('personal_number', pn).is('deleted_at', null).limit(1);
-  const { data, error } = await q;
-  if (error) throw error;
-  return !(data ?? []).some(r => r.id !== excludeId);
-}
-
-export async function isEmailUnique(email: string, excludeId?: string): Promise<boolean> {
-  const { data, error } = await supabase.from('employees').select('id,email').is('deleted_at', null).ilike('email', email);
-  if (error) throw error;
-  return !(data ?? []).some(r => r.id !== excludeId);
-}
-
 export async function createEmployee(e: Employee, actorPn: string): Promise<Employee> {
   const manager_id = await managerIdForPn(e.managerPn);
   const fullName = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || e.fullName;
@@ -593,7 +522,7 @@ export async function createEmployee(e: Employee, actorPn: string): Promise<Empl
     first_name: e.firstName ?? '',
     last_name: e.lastName ?? '',
     email: e.email || null,
-    phone: e.phone || null,
+    phone: cleanPhone(e.phone) ?? null,
     language: e.language ?? 'ka',
     status: e.status ?? 'active',
     manual_disabled: false,
@@ -635,7 +564,7 @@ export async function updateEmployee(e: Employee, actorPn: string): Promise<Empl
     first_name: e.firstName ?? '',
     last_name: e.lastName ?? '',
     email: e.email || null,
-    phone: e.phone || null,
+    phone: cleanPhone(e.phone) ?? null,
     language: e.language ?? 'ka',
     status,
     role: e.role,
@@ -711,21 +640,11 @@ export async function softDeleteEmployee(id: string, reason: string, actorPn: st
   await createAuditLog({ actorPn, action: 'soft_delete_employee', entity: 'employees', entityId: id, oldValue: old, newValue });
 }
 
-export async function canDeleteEmployee(pn: string): Promise<{ ok: boolean; reason?: string }> {
-  const hasReferences = await checkEmployeeHasReferences(pn);
-  if (hasReferences) return { ok: false, reason: EMPLOYEE_REFERENCE_ERROR };
-  return { ok: true };
-}
-
-export async function deleteEmployee(e: Employee, actorPn: string) {
-  const guard = await canDeleteEmployee(e.personalNumber);
-  if (!guard.ok) throw new Error(guard.reason ?? 'delete blocked');
-  const { error } = await supabase.from('employees').delete().eq('id', e.id);
-  if (error) throw error;
-  await createAuditLog({ actorPn, action: 'delete', entity: 'employees', entityId: e.id, oldValue: e });
-}
-
 // ---------- children ----------
+
+const TABLE_LABEL: Record<string, string> = {
+  manager_plans: 'მენეჯერის გეგმაში', plan_items: 'ძველ გეგმაში', report_items: 'რეპორტში', deviations: 'აცდენებში', tariffs: 'ტარიფში',
+};
 
 export async function createChild(c: Child, actorPn: string): Promise<Child> {
   const { data, error } = await supabase.from('children').insert({
@@ -733,7 +652,7 @@ export async function createChild(c: Child, actorPn: string): Promise<Child> {
     full_name: c.fullName,
     birth_date: c.birthDate || null,
     parent_name: c.parentName || null,
-    phone: c.phone || null,
+    phone: cleanPhone(c.phone) ?? null,
     email: c.email || null,
     address: c.address || null,
     note: c.note || null,
@@ -755,7 +674,7 @@ export async function updateChild(c: Child, actorPn: string): Promise<Child | nu
     full_name: c.fullName,
     birth_date: c.birthDate || null,
     parent_name: c.parentName || null,
-    phone: c.phone || null,
+    phone: cleanPhone(c.phone) ?? null,
     email: c.email || null,
     address: c.address || null,
     note: c.note || null,
@@ -773,13 +692,11 @@ export async function canDeleteChild(pn: string): Promise<{ ok: boolean; reason?
     ['report_items', 'child_pn'],
     ['deviations', 'child_pn'],
   ];
-  const blockers: string[] = [];
   for (const [table, col] of checks) {
     const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, pn);
     if (error) throw error;
-    if ((count ?? 0) > 0) blockers.push(table);
+    if ((count ?? 0) > 0) return { ok: false, reason: `წაშლა შეუძლებელია — ბავშვი წერია: ${TABLE_LABEL[table]}` };
   }
-  if (blockers.length > 0) return { ok: false, reason: `წაშლა შეუძლებელია — არსებობს დაკავშირებული ჩანაწერები: ${blockers.join(', ')}` };
   return { ok: true };
 }
 
@@ -792,8 +709,6 @@ export async function deleteChild(c: Child, actorPn: string) {
 }
 
 // ---------- reference (programs / funders / statuses) ----------
-
-export type RefKind = 'programs' | 'funders' | 'statuses' | 'visit_times';
 
 function refUsageChecks(kind: RefKind): [string, string][] {
   if (kind === 'visit_times') {
@@ -813,34 +728,48 @@ function refUsageChecks(kind: RefKind): [string, string][] {
   ];
 }
 
-export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: string): Promise<RefItem | null> {
+const CODE_PREFIX: Record<Exclude<RefKind, 'visit_times'>, string> = { programs: 'PR', funders: 'FND', statuses: 'ST' };
+
+/** კოდს სისტემა ანიჭებს: PR_001, PR_002… ვიზიტის დროს კოდი მისი სახელია („45 წთ“). */
+function nextRefCode(kind: RefKind, name: string, existing: RefItem[]): string {
+  if (kind === 'visit_times') return name;
+  const pattern = new RegExp(`^${CODE_PREFIX[kind]}_(\\d+)$`);
+  const last = Math.max(0, ...existing.map(r => Number(pattern.exec(r.code)?.[1] ?? 0)));
+  return `${CODE_PREFIX[kind]}_${String(last + 1).padStart(3, '0')}`;
+}
+
+function checkRefName(name: string, existing: RefItem[], ownId?: string): string {
+  const clean = name.trim().replace(/\s+/g, ' ');
+  if (!clean) throw new Error('ჩაწერეთ სახელი');
+  if (existing.some(r => r.id !== ownId && r.name.trim().toLowerCase() === clean.toLowerCase())) throw new Error(`„${clean}“ უკვე არსებობს`);
+  return clean;
+}
+
+export async function createRef(kind: RefKind, r: RefItem, role: Role, actorPn: string): Promise<RefItem> {
   const state = r.state === 'inactive' ? 'inactive' : initialRefState(role);
-  const { data, error } = await supabase.from(kind).insert({
-    code: r.code, name: r.name, state,
-  }).select().maybeSingle();
-  if (error && kind === 'visit_times') {
-    throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
+  for (let attempt = 0; ; attempt++) {
+    const existing = await getRefs(kind);
+    const name = checkRefName(r.name, existing);
+    const code = nextRefCode(kind, name, existing);
+    const { data, error } = await supabase.from(kind).insert({ code, name, state }).select().single();
+    // ორმა ადამიანმა ერთდროულად თუ დაამატა, კოდი თავიდან ითვლება
+    if (error?.code === '23505' && attempt < 3) continue;
+    if (error) throw error;
+    await createAuditLog({ actorPn, action: 'create', entity: kind, entityId: data.id as string, newValue: { code, name, state } });
+    return mapRef(data);
   }
-  if (error) throw error;
-  await createAuditLog({ actorPn, action: 'create', entity: kind, entityId: (data?.id as string) ?? r.code, newValue: { ...r, state } });
-  return data ? mapRef(data) : null;
 }
 
 export async function updateRef(kind: RefKind, r: RefItem, role: Role, actorPn: string): Promise<RefItem | null> {
   const { data: old, error: eOld } = await supabase.from(kind).select('*').eq('id', r.id).maybeSingle();
-  if (eOld && kind === 'visit_times') {
-    throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
-  }
   if (eOld) throw eOld;
   const state = role === 'manager' && r.state === 'active' ? 'pending' : r.state;
+  const name = checkRefName(r.name, await getRefs(kind), r.id);
   const { data, error } = await supabase.from(kind).update({
-    code: r.code, name: r.name, state,
+    name, state, // კოდი არ იცვლება: მასზეა მიბმული გეგმა, ტარიფი და რეპორტი
   }).eq('id', r.id).select().maybeSingle();
-  if (error && kind === 'visit_times') {
-    throw new Error('ვიზიტის დროის შესანახად ჯერ საჭიროა Supabase migration-ის გაშვება: visit_times ცხრილი არ არის ბაზაში.');
-  }
   if (error) throw error;
-  await createAuditLog({ actorPn, action: 'update', entity: kind, entityId: r.id, oldValue: old, newValue: { ...r, state } });
+  await createAuditLog({ actorPn, action: 'update', entity: kind, entityId: r.id, oldValue: old, newValue: { ...r, name, state } });
   return data ? mapRef(data) : null;
 }
 
@@ -851,11 +780,11 @@ export async function approveRef(kind: RefKind, r: RefItem, actorPn: string): Pr
   return data ? mapRef(data) : null;
 }
 
-export async function canDeleteRef(kind: RefKind, code: string): Promise<{ ok: boolean; reason?: string }> {
+async function canDeleteRef(kind: RefKind, code: string): Promise<{ ok: boolean; reason?: string }> {
   for (const [table, col] of refUsageChecks(kind)) {
     const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(col, code);
     if (error) throw error;
-    if ((count ?? 0) > 0) return { ok: false, reason: `დაკავშირებული ჩანაწერები: ${table}` };
+    if ((count ?? 0) > 0) return { ok: false, reason: `წაშლა შეუძლებელია — გამოყენებულია: ${TABLE_LABEL[table]}` };
   }
   return { ok: true };
 }
@@ -870,90 +799,65 @@ export async function deleteRef(kind: RefKind, r: RefItem, actorPn: string) {
 
 // ---------- tariffs ----------
 
-function today() { return new Date().toISOString().slice(0, 10); }
+const tariffRow = (t: Tariff, validFrom: string) => ({
+  personal_number: t.personalNumber, program_code: t.programCode, funder_code: t.funderCode, status_code: t.statusCode,
+  visit_time: t.visitTime || null, price: t.price, active: t.active, valid_from: validFrom, valid_to: null,
+});
 
-export async function createTariff(t: Tariff, actorPn: string) {
-  const validFrom = t.validFrom || today();
-  // close any currently-open tariff for the same key
-  const { data: open, error: oErr } = await supabase.from('tariffs').select('*')
-    .eq('personal_number', t.personalNumber)
-    .eq('program_code', t.programCode)
-    .eq('funder_code', t.funderCode)
-    .eq('status_code', t.statusCode)
-    .is('valid_to', null);
-  if (oErr) throw oErr;
-  for (const row of open ?? []) {
-    const { error } = await supabase.from('tariffs').update({ valid_to: validFrom }).eq('id', row.id);
+function checkTariff(t: Tariff) {
+  if (!t.personalNumber || !t.programCode || !t.funderCode || !t.statusCode) throw new Error('შეავსეთ თანამშრომელი, პროგრამა, დამფინანსებელი და სტატუსი');
+  if (!Number.isFinite(t.price) || t.price <= 0) throw new Error('ფასი უნდა იყოს 0-ზე მეტი');
+}
+
+/** ხურავს მოქმედ ვერსიას და ამატებს ახალს. თუ ახალი ვერ ჩაიწერა, ძველი ისევ მოქმედი რჩება. */
+async function replaceOpenTariff(t: Tariff, old: Record<string, unknown> | null): Promise<string> {
+  const validFrom = t.validFrom || todayIso();
+  if (old) {
+    const previous = (old.valid_from as string | null) ?? '';
+    if (validFrom < previous) throw new Error(`თარიღი მოქმედი ფასის დაწყებაზე (${previous}) ადრე ვერ იქნება`);
+    const { error } = await supabase.from('tariffs').update({ valid_to: validFrom }).eq('id', old.id as string);
     if (error) throw error;
   }
-  const { data, error } = await supabase.from('tariffs').insert({
-    personal_number: t.personalNumber,
-    program_code: t.programCode,
-    funder_code: t.funderCode,
-    status_code: t.statusCode,
-    visit_time: t.visitTime || null,
-    price: t.price,
-    active: t.active,
-    valid_from: validFrom,
-    valid_to: null,
-  }).select().maybeSingle();
+  const { data, error } = await supabase.from('tariffs').insert(tariffRow(t, validFrom)).select('id').single();
+  if (error) {
+    if (old) await supabase.from('tariffs').update({ valid_to: null }).eq('id', old.id as string);
+    throw error;
+  }
+  return data.id as string;
+}
+
+export async function createTariff(t: Tariff, actorPn: string) {
+  checkTariff(t);
+  const { data: open, error } = await supabase.from('tariffs').select('*')
+    .eq('personal_number', t.personalNumber).eq('program_code', t.programCode)
+    .eq('funder_code', t.funderCode).eq('status_code', t.statusCode)
+    .is('valid_to', null).maybeSingle();
   if (error) throw error;
-  await createAuditLog({ actorPn, action: 'create', entity: 'tariffs', entityId: (data?.id as string) ?? '', newValue: { ...t, validFrom } });
+  const id = await replaceOpenTariff(t, open);
+  await createAuditLog({ actorPn, action: 'create', entity: 'tariffs', entityId: id, oldValue: open ?? undefined, newValue: t });
 }
 
 export async function updateTariff(t: Tariff, actorPn: string) {
+  checkTariff(t);
   const { data: old, error: eOld } = await supabase.from('tariffs').select('*').eq('id', t.id).maybeSingle();
   if (eOld) throw eOld;
   if (!old) throw new Error('ტარიფი ვერ მოიძებნა');
 
-  const newValidFrom = t.validFrom || today();
-  const priceChanged = Number(old.price) !== Number(t.price);
-
-  if (!priceChanged) {
-    const { error } = await supabase.from('tariffs').update({
-      personal_number: t.personalNumber,
-      program_code: t.programCode,
-      funder_code: t.funderCode,
-      status_code: t.statusCode,
-      visit_time: t.visitTime || null,
-      active: t.active,
-      updated_at: new Date().toISOString(),
-    }).eq('id', t.id);
+  let id = t.id;
+  if (Number(old.price) !== Number(t.price)) {
+    id = await replaceOpenTariff(t, old);
+  } else {
+    if (t.validFrom && t.validFrom !== old.valid_from) throw new Error('თარიღი მხოლოდ ახალ ფასთან ერთად იცვლება');
+    const { error } = await supabase.from('tariffs').update({ visit_time: t.visitTime || null, updated_at: new Date().toISOString() }).eq('id', t.id);
     if (error) throw error;
-    await createAuditLog({ actorPn, action: 'update', entity: 'tariffs', entityId: t.id, oldValue: old, newValue: t });
-    return;
   }
-
-  // close old row from newValidFrom
-  const { error: cErr } = await supabase.from('tariffs').update({
-    valid_to: newValidFrom,
-    updated_at: new Date().toISOString(),
-  }).eq('id', t.id);
-  if (cErr) throw cErr;
-
-  const { data: inserted, error: iErr } = await supabase.from('tariffs').insert({
-    personal_number: t.personalNumber,
-    program_code: t.programCode,
-    funder_code: t.funderCode,
-    status_code: t.statusCode,
-    visit_time: t.visitTime || null,
-    price: t.price,
-    active: t.active,
-    valid_from: newValidFrom,
-    valid_to: null,
-  }).select().maybeSingle();
-  if (iErr) throw iErr;
-  await createAuditLog({ actorPn, action: 'update', entity: 'tariffs', entityId: (inserted?.id as string) ?? t.id, oldValue: old, newValue: { ...t, validFrom: newValidFrom } });
+  await createAuditLog({ actorPn, action: 'update', entity: 'tariffs', entityId: id, oldValue: old, newValue: t });
 }
 
-export async function canDeleteTariff(t: Tariff): Promise<{ ok: boolean; reason?: string }> {
-  const { count: rc, error: re } = await supabase.from('report_items').select('id', { count: 'exact', head: true })
-    .eq('program_code', t.programCode)
-    .eq('funder_code', t.funderCode)
-    .eq('status_code', t.statusCode);
-  if (re) throw re;
-  if ((rc ?? 0) > 0) return { ok: false, reason: 'დაკავშირებული ჩანაწერები: report_items' };
-  return { ok: true };
+async function canDeleteTariff(t: Tariff): Promise<{ ok: boolean; reason?: string }> {
+  const { count, error } = await supabase.from('report_items').select('id', { count: 'exact', head: true }).eq('tariff_id', t.id);
+  if (error) throw error;
+  return (count ?? 0) > 0 ? { ok: false, reason: 'წაშლა შეუძლებელია — ტარიფი რეპორტშია გამოყენებული' } : { ok: true };
 }
 
 export async function deleteTariff(t: Tariff, actorPn: string) {
@@ -970,8 +874,6 @@ export async function updateEmployeeHr(id: string, patch: {
   hireDate?: string | null;
   leaveDate?: string | null;
   accountStatus?: 'active' | 'notice_period' | 'inactive';
-  autoDisabled?: boolean;
-  autoDisabledReason?: string | null;
   pensionEnrolled?: boolean;
   iban?: string | null;
   pendingRole?: Role | null;
@@ -984,11 +886,6 @@ export async function updateEmployeeHr(id: string, patch: {
   if ('hireDate' in patch) row.hire_date = patch.hireDate ?? null;
   if ('leaveDate' in patch) row.leave_date = patch.leaveDate ?? null;
   if ('accountStatus' in patch) row.account_status = patch.accountStatus;
-  if ('autoDisabled' in patch) {
-    row.auto_disabled = !!patch.autoDisabled;
-    row.auto_disabled_at = patch.autoDisabled ? new Date().toISOString() : null;
-    row.auto_disabled_reason = patch.autoDisabled ? (patch.autoDisabledReason ?? 'ავტომატური გამორთვა') : null;
-  }
   if ('pensionEnrolled' in patch) row.pension_enrolled = !!patch.pensionEnrolled;
   if ('iban' in patch) row.iban = patch.iban ?? null;
   if ('pendingRole' in patch) row.pending_role = patch.pendingRole ?? null;
@@ -1029,12 +926,12 @@ export async function addFixedSalaryVersion(args: {
     .from('employee_fixed_salary_versions')
     .select('*').eq('employee_id', args.employeeId).is('valid_to', null);
   if (eCur) throw eCur;
-  const priorDay = new Date(args.validFrom);
-  priorDay.setDate(priorDay.getDate() - 1);
-  const priorDayIso = priorDay.toISOString().slice(0, 10);
+  for (const row of current ?? []) {
+    if (args.validFrom <= (row.valid_from as string)) throw new Error(`თარიღი მოქმედი ხელფასის დაწყებაზე (${row.valid_from}) გვიანი უნდა იყოს`);
+  }
   for (const row of current ?? []) {
     const { error: eUp } = await supabase.from('employee_fixed_salary_versions')
-      .update({ valid_to: priorDayIso }).eq('id', row.id as string);
+      .update({ valid_to: previousDayIso(args.validFrom) }).eq('id', row.id as string);
     if (eUp) throw eUp;
   }
   const { data: actor } = await supabase.from('employees').select('id').eq('personal_number', actorPn).maybeSingle();
@@ -1090,6 +987,7 @@ async function updateEmployeePeriodCache(employeeId: string, hireDate: string, l
     hire_date: hireDate,
     leave_date: leaveDate ?? null,
     account_status: leaveDate ? 'notice_period' : 'active',
+    auto_disabled: false, auto_disabled_at: null, auto_disabled_reason: null, // წვდომას თარიღი განსაზღვრავს
   }).eq('id', employeeId);
   if (error) throw error;
 }
@@ -1111,7 +1009,7 @@ export async function addEmploymentPeriod(args: {
   comment: string;
 }, actorPn: string): Promise<Employee | null> {
   const hireDate = args.hireDate?.trim();
-  const comment = args.comment?.trim();
+  const comment = args.comment?.trim() ?? '';
   if (!hireDate) throw new Error('მოსვლის თარიღი სავალდებულოა');
 
   const { data: openRows, error: openError } = await supabase
