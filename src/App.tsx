@@ -12,7 +12,7 @@ import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from 
 import { EmployeesHr } from './screens/EmployeesHr';
 import { Bonuses } from './screens/Bonuses';
 import { ManagerPlans } from './screens/ManagerPlans';
-import { SpecialistReport } from './screens/PlanReport';
+import { SpecialistReport } from './screens/SpecialistReport';
 import { Comparison, Corrections, MonthClosing, Payroll } from './screens/Workflow';
 import {
   DiscrepancyApproval, MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
