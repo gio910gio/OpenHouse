@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { Bonus, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
+import type { BonusOrder, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
 
 // ---------- auth ----------
 
@@ -948,26 +948,34 @@ export async function getFixedSalaries(year: number, month: number): Promise<Map
 
 // ---------- bonuses ----------
 
-export async function getBonuses(year: number, month: number): Promise<Bonus[]> {
-  const rows = await fetchAll((a, b) => supabase.from('employee_bonuses').select('*')
-    .eq('year', year).eq('month', month).order('created_at').order('id').range(a, b));
+/** თვის ბრძანებები, ან ერთი თანამშრომლის ყველა ბონუსი. */
+export async function getBonusOrders(filter: { year: number; month: number } | { employeeId: string }): Promise<BonusOrder[]> {
+  const rows = await fetchAll((a, b) => {
+    const select = supabase.from('bonus_orders').select('*, employee_bonuses!inner(employee_id, amount)');
+    const query = 'employeeId' in filter
+      ? select.eq('employee_bonuses.employee_id', filter.employeeId)
+      : select.eq('year', filter.year).eq('month', filter.month);
+    return query.order('created_at', { ascending: false }).order('id').range(a, b);
+  });
   return rows.map(r => ({
-    id: r.id as string, employeeId: r.employee_id as string, amount: Number(r.amount), comment: r.comment as string,
-    createdBy: r.created_by as string | null, createdAt: r.created_at as string,
+    id: r.id as string, number: Number(r.number), year: Number(r.year), month: Number(r.month), orderDate: r.order_date as string,
+    reason: r.reason as string, taxMode: r.tax_mode as BonusOrder['taxMode'], createdBy: r.created_by as string,
     cancelledBy: r.cancelled_by as string | null, cancelledAt: r.cancelled_at as string | null,
+    lines: (r.employee_bonuses as Record<string, unknown>[]).map(b => ({ employeeId: b.employee_id as string, amount: Number(b.amount) })),
   }));
 }
 
-export async function addBonus(year: number, month: number, b: Pick<Bonus, 'employeeId' | 'amount' | 'comment'>): Promise<void> {
-  if (!b.employeeId || !(b.amount > 0) || !b.comment.trim()) throw new Error('შეავსეთ თანამშრომელი, თანხა და მიზეზი');
-  const { error } = await supabase.from('employee_bonuses').insert({ year, month, employee_id: b.employeeId, amount: b.amount, comment: b.comment.trim() });
+export async function createBonusOrder(o: Pick<BonusOrder, 'year' | 'month' | 'orderDate' | 'reason' | 'taxMode' | 'lines'>): Promise<void> {
+  const { error } = await supabase.rpc('create_bonus_order', {
+    p_year: o.year, p_month: o.month, p_order_date: o.orderDate, p_reason: o.reason, p_tax_mode: o.taxMode,
+    p_items: o.lines.map(l => ({ employee_id: l.employeeId, amount: l.amount })),
+  });
   if (error) throw error;
 }
 
-export async function cancelBonus(id: string): Promise<void> {
-  const { data, error } = await supabase.from('employee_bonuses').update({ cancelled_at: new Date().toISOString() }).eq('id', id).select('id');
+export async function cancelBonusOrder(id: string): Promise<void> {
+  const { error } = await supabase.rpc('cancel_bonus_order', { p_id: id });
   if (error) throw error;
-  if (!data?.length) throw new Error('ვერ გაუქმდა: უფლება არ გაქვთ ან თვე დახურულია');
 }
 
 function mapEp(r: Record<string, unknown>): EmploymentPeriod {

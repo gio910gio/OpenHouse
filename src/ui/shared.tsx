@@ -26,12 +26,12 @@ export function useActor() {
   return { pn: currentUserPn ?? '', role: previewRole };
 }
 
-export function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+export function Modal({ title, children, onClose, wide = false }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean }) {
   return (
     // mousedown და არა click: ველში ტექსტის მონიშვნისას ფანჯარა აღარ იკეტება
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4"
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-label={title} className="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[92vh] overflow-y-auto">
+      <div role="dialog" aria-label={title} className={`bg-white rounded-lg shadow-xl w-full max-h-[92vh] overflow-y-auto ${wide ? 'max-w-2xl' : 'max-w-lg'}`}>
         <div className="p-5 border-b font-medium text-slate-900">{title}</div>
         <div className="p-5">{children}</div>
       </div>

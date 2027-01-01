@@ -5,7 +5,7 @@ import { Card, PageHeader, Button, Select, Badge, Table, Th, Td, Empty, Input } 
 import { Field, Modal, NotSavedBanner } from '../ui/shared';
 import type { DeviationKind } from '../types';
 import { Play, Lock, Plus } from 'lucide-react';
-import { payrollTaxes } from '../store';
+import { payrollTaxes } from '../lib/pay';
 import { errorText } from '../lib/common';
 import { MonthPicker } from '../ui/MonthPicker';
 import { usePlan } from '../lib/usePlan';

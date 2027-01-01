@@ -3,10 +3,11 @@ import type {
   Employee, Child, RefItem, Tariff, Report, Deviation,
   PayrollEntry, Role,
 } from './types';
-import { getBonuses, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getPlanLines, getReports, signIn, signOut } from './lib/api';
+import { getBonusOrders, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getPlanLines, getReports, signIn, signOut } from './lib/api';
 import type { SessionProfile } from './lib/api';
 import { compareMonth, tariffsForMonth } from './lib/comparison';
 import { errorText } from './lib/common';
+import { bonusGross, money, payrollTaxes } from './lib/pay';
 import { isSupabaseConfigured } from './lib/supabase';
 
 interface State {
@@ -50,15 +51,6 @@ interface State {
 }
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
-
-const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-
-/** საპენსიო 2% მხოლოდ ჩართულ თანამშრომელს; საშემოსავლო 20% საპენსიოს გამოკლების შემდეგ. */
-export function payrollTaxes(gross: number, pensionEnrolled: boolean) {
-  const pension = pensionEnrolled ? money(gross * 0.02) : 0;
-  const incomeTax = money((gross - pension) * 0.2);
-  return { pension, incomeTax, net: money(gross - pension - incomeTax) };
-}
 
 // გასვლისას მეხსიერებიდან ყველაფერი იშლება.
 const emptyData = {
@@ -182,7 +174,7 @@ export const useStore = create<State>((set, get) => ({
 
   // დარიცხული = ფიქსირებული + გამომუშავება რეპორტიდან + თვის ბონუსები
   computePayroll: async (year, month) => {
-    const [fixedById, bonuses] = await Promise.all([getFixedSalaries(year, month), getBonuses(year, month)]);
+    const [fixedById, orders] = await Promise.all([getFixedSalaries(year, month), getBonusOrders({ year, month })]);
     const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
     const { reports, deviations, employees } = get();
     const tariffs = tariffsForMonth(get().tariffs, year, month);
@@ -191,7 +183,8 @@ export const useStore = create<State>((set, get) => ({
     for (const employee of employees) {
       const left = !!employee.leaveDate && employee.leaveDate < monthStart;
       const fixed = left ? 0 : fixedById.get(employee.id) ?? 0;
-      const bonus = bonuses.filter(b => b.employeeId === employee.id && !b.cancelledAt).reduce((sum, b) => sum + b.amount, 0);
+      const bonus = orders.filter(o => !o.cancelledAt).flatMap(o => o.lines.filter(l => l.employeeId === employee.id)
+        .map(l => bonusGross(l.amount, o.taxMode, !!employee.pensionEnrolled))).reduce((sum, x) => sum + x, 0);
       const report = reports.find(r => r.year === year && r.month === month && r.employeePn === employee.personalNumber && r.state !== 'draft');
       let earned = 0;
       for (const item of report?.items ?? []) {

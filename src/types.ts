@@ -176,13 +176,18 @@ export interface PayrollEntry {
   comment: string;
 }
 
-export interface Bonus {
+/** ბონუსის ბრძანება: ერთი თვე, ერთი მიზეზი, ერთი ან რამდენიმე თანამშრომელი. */
+export interface BonusOrder {
   id: string;
-  employeeId: string;
-  amount: number;
-  comment: string;
-  createdBy: string | null;
-  createdAt: string;
+  number: number;
+  year: number;
+  month: number;
+  orderDate: string;
+  reason: string;
+  /** net — ჩაწერილი თანხა ხელზეა; gross — ჩაწერილ თანხას გადასახადები აკლდება. */
+  taxMode: 'net' | 'gross';
+  createdBy: string;
   cancelledBy: string | null;
   cancelledAt: string | null;
+  lines: { employeeId: string; amount: number }[];
 }

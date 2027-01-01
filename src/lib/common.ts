@@ -84,5 +84,5 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const ENTITY_LABEL: Record<string, string> = {
   employees: 'თანამშრომელი', children: 'ბავშვი', programs: 'პროგრამა', funders: 'დამფინანსებელი', statuses: 'სტატუსი',
-  visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', manager_plans: 'გეგმა', employee_bonuses: 'ბონუსი',
+  visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', manager_plans: 'გეგმა', bonus_orders: 'ბონუსის ბრძანება',
 };

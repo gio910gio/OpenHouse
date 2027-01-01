@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
-import type { RefItem, Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
+import type { BonusOrder, RefItem, Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
 import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Trash2, FileDown, AlertTriangle } from 'lucide-react';
 import * as api from '../lib/api';
+import { bonusGross, payrollTaxes } from '../lib/pay';
 import { ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, includesFilter, manageableRoles, todayIso } from '../lib/common';
 import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
 import { PersonNumberInput } from '../ui/PersonNumberInput';
@@ -659,6 +660,36 @@ function EmployeesExcelModal({
   );
 }
 
+/** თანამშრომლის ყველა ბონუსი ბრძანებების მიხედვით. */
+function EmployeeBonuses({ employee }: { employee: Employee }) {
+  const [orders, setOrders] = useState<BonusOrder[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    api.getBonusOrders({ employeeId: employee.id }).then(list => { if (alive) setOrders(list); }).catch(e => { if (alive) setError(errorText(e)); });
+    return () => { alive = false; };
+  }, [employee.id]);
+  return (
+    <Card className="mb-4">
+      <h2 className="px-4 py-3 font-medium text-slate-700">ბონუსები</h2>
+      {error ? <p className="px-4 pb-4 text-sm text-red-700">{error}</p> : !orders ? <Empty text="იტვირთება..." /> : orders.length === 0 ? <Empty text="ბონუსი არ აქვს" /> : (
+        <Table>
+          <thead><tr><Th>თვე</Th><Th>ბრძანება</Th><Th>მიზეზი</Th><Th>დარიცხული</Th><Th>ხელზე</Th><Th>{' '}</Th></tr></thead>
+          <tbody>{orders.map(o => {
+            const gross = bonusGross(o.lines[0].amount, o.taxMode, !!employee.pensionEnrolled);
+            return (
+              <tr key={o.id} className={o.cancelledAt ? 'text-slate-400 line-through' : ''}>
+                <Td>{o.year}-{String(o.month).padStart(2, '0')}</Td><Td>№{o.number} · {formatDateKa(o.orderDate)}</Td><Td>{o.reason}</Td>
+                <Td>{gross.toFixed(2)}</Td><Td className="font-medium">{payrollTaxes(gross, !!employee.pensionEnrolled).net.toFixed(2)}</Td><Td>{o.cancelledAt && <Badge>გაუქმებულია</Badge>}</Td>
+              </tr>
+            );
+          })}</tbody>
+        </Table>
+      )}
+    </Card>
+  );
+}
+
 const refName = (list: RefItem[], code: string) => list.find(x => x.code === code)?.name || code;
 
 function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
@@ -984,6 +1015,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
         </Card>
       )}
 
+      {tab === 'payroll' && <EmployeeBonuses employee={emp} />}
       {tab === 'payroll' && (
         <Card>
           {payrollHistory.length === 0 ? <Empty text="ხელფასის ჩანაწერი არ მოიძებნა" /> : (
