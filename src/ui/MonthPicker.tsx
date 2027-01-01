@@ -2,7 +2,7 @@ import { useT } from '../i18n';
 import { Select } from './primitives';
 
 /** 2024-დან მომავალ წლამდე. */
-const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 2024 }, (_, i) => 2024 + i);
+export const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 2024 }, (_, i) => 2024 + i);
 
 export function MonthPicker({ year, month, setYear, setMonth }: { year: number; month: number; setYear: (y: number) => void; setMonth: (m: number) => void }) {
   const t = useT();

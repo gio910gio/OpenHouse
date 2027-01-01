@@ -104,11 +104,36 @@ export interface PlanLine {
   year: number;
   month: number;
   childPn: string;
-  programCode: string;
   funderCode: string;
   visitTime: string;
   visits: number;
-  note: string;
+}
+
+export interface PresentationItem {
+  childPn: string;
+  /** სახელი ფაილიდან ან სიიდან: საჭიროა, როცა ბავშვი ბაზაში ვერ მოიძებნა. */
+  name: string;
+  visits: number | null;
+}
+
+/** ერთი თვის „წარდგენილი“ სია ერთ დამფინანსებელზე და ხანგრძლივობაზე. */
+export interface Presentation {
+  id: string;
+  year: number;
+  month: number;
+  funderCode: string;
+  visitTime: string;
+  state: 'draft' | 'pending' | 'submitted' | 'replaced' | 'cancelled';
+  replacesId: string | null;
+  childrenCount: number;
+  visitsSum: number;
+  fileName: string | null;
+  version: number;
+  decisionNote: string;
+  createdBy: string;
+  updatedAt: string;
+  submittedBy: string | null;
+  submittedAt: string | null;
 }
 
 export interface ReportItem {

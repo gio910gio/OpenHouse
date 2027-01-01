@@ -3,10 +3,10 @@ import { useStore } from '../store';
 import { useT } from '../i18n';
 import { Card, PageHeader, Button, Select, Badge, Table, Th, Td, Empty, Input } from '../ui/primitives';
 import { Field, Modal, NotSavedBanner } from '../ui/shared';
-import { Play, Lock, Plus } from 'lucide-react';
+import { Play, Lock, Plus, Unlock } from 'lucide-react';
 import { payrollTaxes } from '../lib/pay';
 import { errorText } from '../lib/common';
-import { getDeviations } from '../lib/api';
+import { getDeviations, reopenMonth } from '../lib/api';
 import { MonthPicker } from '../ui/MonthPicker';
 import { usePlan } from '../lib/usePlan';
 
@@ -15,7 +15,17 @@ export function MonthClosing() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const { closed, status } = usePlan(year, month);
+  const { closed, status, reload } = usePlan(year, month);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const label = `${String(month).padStart(2, '0')}.${year}`;
+
+  const reopen = async () => {
+    setBusy(true);
+    setError('');
+    try { await reopenMonth(year, month); setAsking(false); reload(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
 
   return (
     <div>
@@ -29,7 +39,20 @@ export function MonthClosing() {
             : closed ? <Badge tone="green"><Lock size={12} /> {t('closed')}</Badge> : <Badge tone="blue">{t('open')}</Badge>}
         </div>
         <p className="text-sm text-slate-500">დახურვის ღილაკი მზადდება. ის იმუშავებს მხოლოდ მაშინ, როცა თვის ყველა აცდენა გადაწყვეტილია.</p>
+        {closed && <Button variant="secondary" onClick={() => { setError(''); setAsking(true); }}><Unlock size={16} /> თვის გახსნა</Button>}
       </Card>
+      {asking && (
+        <Modal title={`თვის გახსნა — ${label}`} onClose={() => setAsking(false)}>
+          <div className="space-y-4 text-sm">
+            <p>ნამდვილად გავხსნათ {label}? გახსნილ თვეში წარდგენილი, რეპორტები და აცდენები ისევ შეიცვლება.</p>
+            {error && <div role="alert" className="text-red-600">{error}</div>}
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setAsking(false)}>არა</Button>
+              <Button disabled={busy} onClick={reopen}>დიახ, გავხსნათ</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

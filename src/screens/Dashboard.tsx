@@ -77,7 +77,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (key: NavKey) => void })
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const plan = usePlan(year, month);
-  const planCount = plan.status === 'ready' ? plan.lines.length : '—';
+  const planCount = plan.status === 'ready' ? new Set(plan.lines.map(l => l.childPn)).size : '—';
   const monthReports = reports.filter(r => r.year === year && r.month === month);
   const submitted = monthReports.filter(r => r.state !== 'draft').length;
   const go = (key: NavKey) => () => onNavigate(key);
@@ -103,11 +103,11 @@ export function Dashboard({ onNavigate }: { onNavigate: (key: NavKey) => void })
     stats.push(
       ['თანამშრომლები', employees.length, Users, 'employees'],
       ['ბავშვები', children.length, Baby, 'children'],
-      ['ამ თვის გეგმა (სტრიქონი)', planCount, CalendarDays, 'plans'],
+      ['ამ თვეს წარდგენილი ბავშვები', planCount, CalendarDays, 'plans'],
       ['ამ თვის ჩაბარებული რეპორტები', submitted, ClipboardList, 'reports'],
     );
     actions.push(
-      [Plus, 'ბავშვის დამატება', 'children'], [CalendarDays, 'თვის გეგმა', 'plans'],
+      [Plus, 'ბავშვის დამატება', 'children'], [CalendarDays, 'წარდგენილი', 'plans'],
       [ClipboardList, 'რეპორტები', 'reports'], [AlertTriangle, 'შედარება', 'comparison'],
     );
   }

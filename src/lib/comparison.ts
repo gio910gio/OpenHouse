@@ -1,13 +1,12 @@
 import type { PlanLine, Report, ReportItem, Tariff } from '../types';
 
-const base = (x: { childPn: string; programCode: string; funderCode: string }) =>
-  [x.childPn, x.programCode, x.funderCode].join('|');
+const base = (x: { childPn: string; funderCode: string }) => `${x.childPn}|${x.funderCode}`;
 
 /**
- * გეგმის შესაბამისი სტრიქონი: ბავშვი + პროგრამა + დამფინანსებელი + ხანგრძლივობა.
+ * წარდგენილის შესაბამისი სტრიქონი: ბავშვი + დამფინანსებელი + ხანგრძლივობა (პროგრამა წარდგენილში არ წერია).
  * თუ რეპორტის სტრიქონს ხანგრძლივობა არ აქვს (ტარიფში არ წერია), გამოიყენება ერთადერთი შესაბამისი სტრიქონი.
  */
-export function findPlanLine(lines: PlanLine[], item: Pick<ReportItem, 'childPn' | 'programCode' | 'funderCode' | 'visitTime'>): PlanLine | undefined {
+export function findPlanLine(lines: PlanLine[], item: Pick<ReportItem, 'childPn' | 'funderCode' | 'visitTime'>): PlanLine | undefined {
   const candidates = lines.filter(l => base(l) === base(item));
   if (item.visitTime) return candidates.find(l => l.visitTime === item.visitTime);
   return candidates.length === 1 ? candidates[0] : undefined;
@@ -31,7 +30,8 @@ export function tariffsForMonth(versions: Tariff[], year: number, month: number)
 export interface ComparisonRow {
   key: string;
   childPn: string;
-  programCode: string;
+  /** რეპორტებში ნახსენები პროგრამები. */
+  programCodes: string[];
   funderCode: string;
   visitTime: string | null;
   /** null — ბავშვი გეგმაში არ არის. */
@@ -43,7 +43,7 @@ export interface ComparisonRow {
 /** გეგმა და რეპორტები ერთად: ერთ ბავშვზე ყველა სპეციალისტის ვიზიტი ჯამდება. დრაფტი არ მონაწილეობს. */
 export function compareMonth(year: number, month: number, reports: Report[], lines: PlanLine[]): ComparisonRow[] {
   const rows = new Map<string, ComparisonRow>(lines.map(l => [l.id, {
-    key: l.id, childPn: l.childPn, programCode: l.programCode, funderCode: l.funderCode, visitTime: l.visitTime,
+    key: l.id, childPn: l.childPn, programCodes: [], funderCode: l.funderCode, visitTime: l.visitTime,
     planned: l.visits, reported: 0, bySpecialist: [],
   }]));
   for (const report of reports) {
@@ -51,11 +51,12 @@ export function compareMonth(year: number, month: number, reports: Report[], lin
     for (const item of report.items) {
       const key = findPlanLine(lines, item)?.id ?? `${base(item)}|${item.visitTime ?? ''}`;
       const row: ComparisonRow = rows.get(key) ?? {
-        key, childPn: item.childPn, programCode: item.programCode, funderCode: item.funderCode, visitTime: item.visitTime ?? null,
+        key, childPn: item.childPn, programCodes: [], funderCode: item.funderCode, visitTime: item.visitTime ?? null,
         planned: null, reported: 0, bySpecialist: [],
       };
       rows.set(key, row);
       row.reported += item.visits;
+      if (!row.programCodes.includes(item.programCode)) row.programCodes.push(item.programCode);
       const own = row.bySpecialist.find(x => x.employeePn === report.employeePn);
       if (own) own.visits += item.visits; else row.bySpecialist.push({ employeePn: report.employeePn, visits: item.visits });
     }

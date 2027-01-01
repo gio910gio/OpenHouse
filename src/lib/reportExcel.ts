@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import type { Child, RefItem, Tariff } from '../types';
-import { findRef, norm, sameName, text, type PlanExcelError } from './planExcel';
+import { findRef, norm, sameName, text, type ExcelError } from './excelText';
 
 /**
  * სპეციალისტის თვიური რეპორტის Excel („შესავსები“ ფურცელი).
@@ -16,7 +16,7 @@ type ColKey = keyof typeof COL;
 const KEYS = Object.keys(COL) as ColKey[];
 
 export interface ReportExcelRow { childPn: string; tariff: Tariff; visits: number }
-export interface ReportExcelResult { rows: ReportExcelRow[]; errors: PlanExcelError[]; notes: string[] }
+export interface ReportExcelResult { rows: ReportExcelRow[]; errors: ExcelError[]; notes: string[] }
 export interface ReportExcelContext {
   monthName: string; specialist: string; tariffs: Tariff[];
   children: Child[]; programs: RefItem[]; funders: RefItem[]; statuses: RefItem[];
@@ -50,7 +50,7 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
     }
     return '';
   };
-  const errors: PlanExcelError[] = [];
+  const errors: ExcelError[] = [];
   const notes: string[] = [];
   const fileMonth = top('თვე');
   if (norm(fileMonth) !== norm(ctx.monthName)) {

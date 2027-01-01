@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
+import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem } from '../types';
 
 // ---------- auth ----------
 
@@ -237,11 +237,9 @@ function mapPlanLine(r: Record<string, unknown>): PlanLine {
     year: Number(r.year),
     month: Number(r.month),
     childPn: r.child_pn as string,
-    programCode: r.program_code as string,
     funderCode: r.funder_code as string,
     visitTime: r.visit_time as string,
     visits: Number(r.visits),
-    note: (r.note as string | null) ?? '',
   };
 }
 
@@ -315,22 +313,9 @@ export async function getTariffs(): Promise<Tariff[]> {
     .order('valid_from', { ascending: false }).order('created_at', { ascending: false }).order('id').range(a, b))).map(mapTariff);
 }
 
-// ---------- manager plan ----------
+// ---------- presentations (წარდგენილი) ----------
 
-export type PlanInput = Omit<PlanLine, 'id' | 'year' | 'month'>;
-
-const planRow = (p: PlanInput) => ({
-  child_pn: p.childPn, program_code: p.programCode, funder_code: p.funderCode,
-  visit_time: p.visitTime, visits: p.visits, note: p.note,
-});
-
-function planError(error: { code?: string; message: string }): Error {
-  if (error.code === '23505') return new Error('ასეთი სტრიქონი უკვე არის: იგივე ბავშვი, პროგრამა, დამფინანსებელი და ხანგრძლივობა');
-  if (error.code === '42501') return new Error('უფლება არ გაქვთ ან თვე დახურულია');
-  if (error.code === '23503') return new Error('ბავშვი ან ცნობარის ჩანაწერი ბაზაში აღარ არის');
-  return new Error(error.message);
-}
-
+/** თვის მოქმედი წარდგენილი სტრიქონები; წერს მხოლოდ ბაზა, სიის გადაგზავნისას. */
 export async function getPlanLines(year: number, month: number): Promise<PlanLine[]> {
   const rows = await fetchAll((a, b) => supabase.from('manager_plans').select('*')
     .eq('year', year).eq('month', month).order('id').range(a, b));
@@ -343,27 +328,75 @@ export async function isMonthClosed(year: number, month: number): Promise<boolea
   return !!data?.closed;
 }
 
-export async function savePlanLine(year: number, month: number, input: PlanInput, id?: string): Promise<void> {
-  const { data, error } = id
-    ? await supabase.from('manager_plans').update(planRow(input)).eq('id', id).select('id')
-    : await supabase.from('manager_plans').insert({ year, month, ...planRow(input) }).select('id');
-  if (error) throw planError(error);
-  if (!data?.length) throw new Error('ვერ შეინახა: სტრიქონი აღარ არსებობს ან თვე დახურულია');
+const LIST_COLUMNS = 'id, year, month, funder_code, visit_time, state, replaces_id, children_count, visits_sum, file_name, version, decision_note, created_by, updated_at, submitted_by, submitted_at';
+
+function mapPresentation(r: Record<string, unknown>): Presentation {
+  return {
+    id: r.id as string, year: Number(r.year), month: Number(r.month),
+    funderCode: (r.funder_code as string | null) ?? '', visitTime: (r.visit_time as string | null) ?? '',
+    state: r.state as Presentation['state'], replacesId: (r.replaces_id as string | null) ?? null,
+    childrenCount: Number(r.children_count), visitsSum: Number(r.visits_sum), fileName: (r.file_name as string | null) ?? null,
+    version: Number(r.version), decisionNote: (r.decision_note as string | null) ?? '',
+    createdBy: r.created_by as string, updatedAt: r.updated_at as string,
+    submittedBy: (r.submitted_by as string | null) ?? null, submittedAt: (r.submitted_at as string | null) ?? null,
+  };
 }
 
-export async function deletePlanLine(id: string): Promise<void> {
-  const { data, error } = await supabase.from('manager_plans').delete().eq('id', id).select('id');
-  if (error) throw planError(error);
-  if (!data?.length) throw new Error('ვერ წაიშალა: სტრიქონი აღარ არსებობს ან თვე დახურულია');
+/** ერთი წლის ყველა სია, ბავშვების გარეშე. */
+export async function getPresentations(year: number): Promise<Presentation[]> {
+  const rows = await fetchAll((a, b) => supabase.from('presentations').select(LIST_COLUMNS).eq('year', year)
+    .order('month', { ascending: false }).order('updated_at', { ascending: false }).order('id').range(a, b));
+  return rows.map(mapPresentation);
 }
 
-/** მთელი თვის გეგმას ანაცვლებს ერთ ტრანზაქციაში. */
-export async function replaceMonthPlan(year: number, month: number, items: PlanInput[], fileName: string, sha256: string): Promise<number> {
-  const { data, error } = await supabase.rpc('replace_month_plan', {
-    p_year: year, p_month: month, p_items: items.map(planRow), p_file_name: fileName, p_file_sha256: sha256,
+export async function getPresentation(id: string): Promise<{ head: Presentation; items: PresentationItem[] }> {
+  const { data, error } = await supabase.from('presentations').select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('სია ვერ მოიძებნა');
+  return { head: mapPresentation(data), items: data.items as PresentationItem[] };
+}
+
+export type PresentationDraft = Pick<Presentation, 'year' | 'month' | 'funderCode' | 'visitTime' | 'fileName'> & { items: PresentationItem[] };
+
+/**
+ * id-ს აპი ანიჭებს და session ამ ფანჯარას აღნიშნავს: პასუხი თუ დაიკარგა (ინტერნეტი, შუქი),
+ * იგივე ფანჯრის განმეორებითი შენახვა დუბლს არ ქმნის. აბრუნებს ახალ ვერსიას.
+ */
+export async function savePresentation(d: PresentationDraft, at: { id: string; version: number; session: string }): Promise<number> {
+  const { data, error } = await supabase.rpc('save_presentation', {
+    p_id: at.id, p_version: at.version, p_session: at.session, p_year: d.year, p_month: d.month,
+    p_funder_code: d.funderCode, p_visit_time: d.visitTime, p_items: d.items, p_file_name: d.fileName,
   });
-  if (error) throw planError(error);
-  return Number(data);
+  if (error) throw error;
+  return data as number;
+}
+
+/** 'submitted' — ძალაშია; 'pending' — დირექტორის თანხმობას ელოდება. */
+export async function submitPresentation(id: string, version: number): Promise<'submitted' | 'pending'> {
+  const { data, error } = await supabase.rpc('submit_presentation', { p_id: id, p_version: version });
+  if (error) throw error;
+  return data as 'submitted' | 'pending';
+}
+
+export async function correctPresentation(id: string): Promise<string> {
+  const { data, error } = await supabase.rpc('correct_presentation', { p_id: id });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function decidePresentation(id: string, version: number, approve: boolean, note: string): Promise<void> {
+  const { error } = await supabase.rpc('decide_presentation', { p_id: id, p_version: version, p_approve: approve, p_note: note });
+  if (error) throw error;
+}
+
+export async function cancelPresentation(id: string): Promise<void> {
+  const { error } = await supabase.rpc('cancel_presentation', { p_id: id });
+  if (error) throw error;
+}
+
+export async function reopenMonth(year: number, month: number): Promise<void> {
+  const { error } = await supabase.rpc('reopen_month', { p_year: year, p_month: month });
+  if (error) throw error;
 }
 
 export async function getReports(): Promise<Report[]> {
@@ -695,7 +728,7 @@ export async function softDeleteEmployee(id: string, reason: string, actorPn: st
 // ---------- children ----------
 
 const TABLE_LABEL: Record<string, string> = {
-  manager_plans: 'მენეჯერის გეგმაში', plan_items: 'ძველ გეგმაში', report_items: 'რეპორტში', deviations: 'აცდენებში', tariffs: 'ტარიფში',
+  manager_plans: 'წარდგენილში', presentations: 'წარდგენილში', plan_items: 'ძველ გეგმაში', report_items: 'რეპორტში', deviations: 'აცდენებში', tariffs: 'ტარიფში',
 };
 
 /** დედა-მამის სვეტები მხოლოდ მაშინ იგზავნება, როცა შეცვლილია. */
@@ -764,7 +797,7 @@ export async function deleteChild(c: Child, actorPn: string) {
 function refUsageChecks(kind: RefKind): [string, string][] {
   if (kind === 'visit_times') {
     return [
-      ['manager_plans', 'visit_time'],
+      ['presentations', 'visit_time'],
       ['tariffs', 'visit_time'],
       ['report_items', 'visit_time'],
     ];
@@ -773,7 +806,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
   const col = kind === 'programs' ? 'program_code' : kind === 'funders' ? 'funder_code' : 'status_code';
   return [
     ['tariffs', col],
-    ['manager_plans', col],
+    ...(kind === 'funders' ? [['presentations', col] as [string, string]] : []),
     ['plan_items', col],
     ['report_items', col],
     ['deviations', col],

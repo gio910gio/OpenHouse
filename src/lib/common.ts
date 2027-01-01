@@ -77,7 +77,8 @@ export const ACTION_LABEL: Record<string, string> = {
   manual_disable_access: 'წვდომის გამორთვა', manual_enable_access: 'წვდომის ჩართვა',
   issue_temporary_password: 'დროებითი პაროლი', change_password: 'პაროლის შეცვლა',
   add_fixed_salary: 'ფიქსირებული ხელფასი', add_employment_period: 'მუშაობის პერიოდი', update_employment_period: 'პერიოდის შეცვლა',
-  plan_insert: 'სტრიქონის დამატება', plan_update: 'სტრიქონის შეცვლა', plan_delete: 'სტრიქონის წაშლა', plan_upload: 'Excel-ის ატვირთვა',
+  presentation_submitted: 'გადაგზავნა', presentation_pending: 'ჩასწორების გაგზავნა', presentation_approved: 'ჩასწორებაზე თანხმობა',
+  presentation_rejected: 'ჩასწორებაზე უარი', presentation_cancelled: 'გაუქმება', month_reopen: 'თვის გახსნა',
   bonus_add: 'დამატება', bonus_cancel: 'გაუქმება',
   report_draft: 'რეპორტის შენახვა', report_submitted: 'რეპორტის გაგზავნა',
   deviation_approved: 'დადასტურება', deviation_rejected: 'უარი',
@@ -85,6 +86,6 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const ENTITY_LABEL: Record<string, string> = {
   employees: 'თანამშრომელი', children: 'ბავშვი', programs: 'პროგრამა', funders: 'დამფინანსებელი', statuses: 'სტატუსი',
-  visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', manager_plans: 'გეგმა', bonus_orders: 'ბონუსის ბრძანება',
+  visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', presentations: 'წარდგენილი', month_closings: 'თვის დახურვა', bonus_orders: 'ბონუსის ბრძანება',
   deviations: 'აცდენა', rejection_reasons: 'უარის მიზეზი',
 };

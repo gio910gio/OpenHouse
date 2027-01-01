@@ -81,7 +81,7 @@ export function Comparison() {
   const badge = (r: ComparisonRow) => {
     if (r.planned === r.reported) return <Badge tone="green">ემთხვევა</Badge>;
     if (r.planned !== null && r.reported < r.planned) return <Badge tone="blue">ნაკლებია {r.planned - r.reported}-ით</Badge>;
-    const states = deviations.list.filter(d => d.kind !== 'price_differs' && d.childPn === r.childPn && d.programCode === r.programCode
+    const states = deviations.list.filter(d => d.kind !== 'price_differs' && d.childPn === r.childPn
       && d.funderCode === r.funderCode && (d.visitTime === null || r.visitTime === null || d.visitTime === r.visitTime)).map(d => d.state);
     const state = states.includes('pending') ? 'pending' : states.includes('rejected') ? 'rejected' : states.length ? 'approved' : 'pending';
     const label = r.planned === null ? 'გეგმაში არ არის' : `მეტია ${r.reported - r.planned}-ით`;
@@ -90,7 +90,7 @@ export function Comparison() {
 
   return (
     <div>
-      <PageHeader title="გეგმისა და რეპორტის შედარება" subtitle="ერთ ბავშვზე ყველა სპეციალისტის ვიზიტი ჯამდება. ითვლება მხოლოდ გაგზავნილი რეპორტები." />
+      <PageHeader title="წარდგენილისა და რეპორტის შედარება" subtitle="ერთ ბავშვზე ყველა სპეციალისტის ვიზიტი ჯამდება. ითვლება მხოლოდ გაგზავნილი რეპორტები." />
       <Card className="mb-4 flex flex-wrap items-center gap-3 p-4">
         <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
         <Select value={show} aria-label="რა გამოჩნდეს" onChange={e => setShow(e.target.value as typeof show)}>
@@ -110,7 +110,7 @@ export function Comparison() {
               {rows.map(r => (
                 <tr key={r.key}>
                   <Td className="font-medium">{names.child(r.childPn)}</Td>
-                  <Td>{names.program(r.programCode)}</Td>
+                  <Td>{r.programCodes.map(names.program).join(', ') || '—'}</Td>
                   <Td>{names.funder(r.funderCode)}</Td>
                   <Td className="whitespace-nowrap">{names.time(r.visitTime)}</Td>
                   <Td>{r.planned ?? '—'}</Td>
