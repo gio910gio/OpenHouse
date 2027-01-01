@@ -26,7 +26,10 @@ body {
   display: none;
 }
 
-/* ცხრილი შიგთავსის სიგანისაა და მთელ ეკრანზე არ იწელება; ფილტრი სვეტს არ აგანიერებს */
+/* ცხრილი მთელ ადგილს იკავებს; ვიწრო ეკრანზე სვეტები იკუმშება, მაგრამ ფილტრი წასაკითხი რჩება */
+.data-table {
+  width: 100%;
+}
 .data-table thead input,
 .data-table thead select {
   display: block;
@@ -40,6 +43,7 @@ body {
   padding-left: 1rem;
 }
 
+.data-table th:has(input),
 .data-table th:has(select) {
-  min-width: 5.25rem;
+  min-width: 6rem;
 }
