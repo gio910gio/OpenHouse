@@ -138,8 +138,7 @@ export interface Report {
 export type DeviationKind =
   | 'visits_gt_plan'
   | 'price_differs'
-  | 'child_outside_plan'
-  | 'visits_lt_plan';
+  | 'child_outside_plan';
 
 export interface Deviation {
   id: string;
@@ -150,14 +149,27 @@ export interface Deviation {
   programCode: string;
   funderCode: string;
   statusCode: string;
+  visitTime: string | null;
   kind: DeviationKind;
   planVisits: number;
+  /** ამ ბავშვზე ყველა სპეციალისტის ჯამი (გეგმაზე მეტის დროს); სხვა დროს — მხოლოდ ამ სპეციალისტის. */
   reportVisits: number;
+  ownVisits: number;
   tariffPrice: number;
   reportPrice: number;
   state: 'pending' | 'approved' | 'rejected';
   resolutionNote: string;
-  required: boolean;
+  reasonCode: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  read: boolean;
+  createdAt: string;
 }
 
 export interface PayrollEntry {

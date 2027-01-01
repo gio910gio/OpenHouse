@@ -80,9 +80,11 @@ export const ACTION_LABEL: Record<string, string> = {
   plan_insert: 'სტრიქონის დამატება', plan_update: 'სტრიქონის შეცვლა', plan_delete: 'სტრიქონის წაშლა', plan_upload: 'Excel-ის ატვირთვა',
   bonus_add: 'დამატება', bonus_cancel: 'გაუქმება',
   report_draft: 'რეპორტის შენახვა', report_submitted: 'რეპორტის გაგზავნა',
+  deviation_approved: 'დადასტურება', deviation_rejected: 'უარი',
 };
 
 export const ENTITY_LABEL: Record<string, string> = {
   employees: 'თანამშრომელი', children: 'ბავშვი', programs: 'პროგრამა', funders: 'დამფინანსებელი', statuses: 'სტატუსი',
   visit_times: 'ვიზიტის დრო', tariffs: 'ტარიფი', reports: 'რეპორტი', manager_plans: 'გეგმა', bonus_orders: 'ბონუსის ბრძანება',
+  deviations: 'აცდენა', rejection_reasons: 'უარის მიზეზი',
 };

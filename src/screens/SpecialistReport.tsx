@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { useT } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
-import type { Report, ReportItem, Tariff } from '../types';
+import type { Deviation, Report, ReportItem, Tariff } from '../types';
 import { Plus, Copy, Trash2, Upload } from 'lucide-react';
 import * as api from '../lib/api';
 import { MonthPicker } from '../ui/MonthPicker';
@@ -21,14 +21,14 @@ function uid() { return Math.random().toString(36).slice(2, 10); }
 
 export function SpecialistReport() {
   const t = useT();
-  const { reports, children, programs, funders, statuses, visitTimes, tariffs, currentUserPn, previewRole, upsertReport, employees } = useStore();
+  const { reports, children, programs, funders, statuses, visitTimes, tariffs, rejectionReasons, currentUserPn, previewRole, upsertReport, refreshReports, employees, openReport } = useStore();
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year, setYear] = useState(openReport?.year ?? now.getFullYear());
+  const [month, setMonth] = useState(openReport?.month ?? now.getMonth() + 1);
   const pn = currentUserPn ?? '';
   const isSpecialist = previewRole === 'specialist';
   const { toast, notify } = useToast();
-  const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : '');
+  const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : openReport?.employeePn ?? '');
   const targetPn = isSpecialist ? pn : selectedPn;
   const [saving, setSaving] = useState(false);
   const [colleagueVisits, setColleagueVisits] = useState<api.ColleagueVisit[]>([]);
@@ -59,10 +59,29 @@ export function SpecialistReport() {
     return () => { alive = false; };
   }, [seesFixed, year, month]);
 
+  // მენეჯერის უარი ან თანხმობა რეპორტს სხვა ეკრანიდან ცვლის
   useEffect(() => {
-    const saved = reports.find(r => r.year === year && r.month === month && r.employeePn === targetPn);
+    useStore.setState({ openReport: null });
+    refreshReports().catch(() => undefined);
+  }, [refreshReports]);
+
+  // ეკრანზე ჩაწერილი შეუნახავი სტრიქონები რჩება, სანამ ბაზაში ეს რეპორტი არ შეიცვლება
+  const savedKey = JSON.stringify(existing ?? null);
+  useEffect(() => {
+    const saved = JSON.parse(savedKey) as Report | null;
     setReport(saved ? sorted(saved) : null);
-  }, [year, month, targetPn, reports]);
+  }, [year, month, targetPn, savedKey]);
+
+  const [returned, setReturned] = useState<Deviation[]>([]);
+  useEffect(() => {
+    setReturned([]);
+    if (existing?.state !== 'in_correction') return;
+    let alive = true;
+    api.getDeviations({ year, month }).then(list => {
+      if (alive) setReturned(list.filter(d => d.employeePn === targetPn && d.state === 'rejected' && d.kind !== 'price_differs'));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [year, month, targetPn, existing?.state, savedKey]);
 
   /** ბაზა სტრიქონების რიგს არ ინახავს: პროგრამით და ბავშვის სახელით ლაგდება. */
   function sorted(r: Report): Report {
@@ -141,8 +160,8 @@ export function SpecialistReport() {
   /** რა უშლის ხელს გაგზავნას. */
   const problem = (): string | null => {
     const items = report?.items ?? [];
-    if (!items.length) return 'რეპორტი ცარიელია';
-    if (items.some(i => !i.tariffId)) return 'აირჩიეთ პროგრამა იქ, სადაც ტარიფი აღარ არის';
+    if (!items.length && !correcting) return 'რეპორტი ცარიელია';
+    if (items.some(i => !i.tariffId && rowEditable(i))) return 'აირჩიეთ პროგრამა იქ, სადაც ტარიფი აღარ არის';
     if (items.some(i => !children.some(c => c.personalNumber === i.childPn))) return 'ყველა სტრიქონში მიუთითეთ ბავშვი';
     const noVisits = items.find(i => !Number.isInteger(i.visits) || i.visits < 1);
     if (noVisits) return `ვიზიტების რაოდენობა არ წერია: ${childName(noVisits.childPn)}`;
@@ -152,7 +171,22 @@ export function SpecialistReport() {
     }
     return null;
   };
+  /** უარის მიზეზი; ეძებს ბაზაში შენახული სტრიქონით, რადგან ეკრანზე ბავშვი ან პროგრამა შეიძლება უკვე შეცვლილია. */
+  const reasonFor = (item: ReportItem) => {
+    const saved = existing?.items.find(x => x.id === item.id);
+    const found = saved && returned.find(d => d.childPn === saved.childPn && groupKey(d) === groupKey(saved) && d.visitTime === (saved.visitTime ?? null));
+    if (!found) return '';
+    return [rejectionReasons.find(r => r.code === found.reasonCode)?.name, found.resolutionNote].filter(Boolean).join('. ');
+  };
   const childName = (childPn: string) => children.find(c => c.personalNumber === childPn)?.fullName ?? childPn;
+
+  const isAdmin = previewRole === 'admin';
+  /** სპეციალისტს დაბრუნებულ რეპორტში მხოლოდ უარყოფილი სტრიქონი ეხსნება. ადმინი ყველაფერს ცვლის. */
+  const correcting = report?.state === 'in_correction' && !isAdmin;
+  // იგივე წესს ბაზაც ამოწმებს (save_report)
+  const canEditReport = isAdmin || (targetPn === pn && (!report || report.state === 'draft' || report.state === 'in_correction'));
+  const rowEditable = (item: ReportItem) => canEditReport && (!correcting || item.correctionMode);
+  const canBuild = canEditReport && !correcting;
 
   const save = async (state: Report['state']) => {
     if (!report) return;
@@ -161,7 +195,7 @@ export function SpecialistReport() {
     const r = { ...report, state };
     setSaving(true);
     try {
-      const saved = await api.saveReport(r);
+      const saved = await api.saveReport(r, correcting);
       upsertReport(saved);
       setReport(sorted(saved));
       notify('ok', state === 'submitted' ? 'რეპორტი გაიგზავნა' : 'შენახულია');
@@ -189,10 +223,6 @@ export function SpecialistReport() {
         childPn: i.childPn, programCode: i.programCode, visits: i.visits,
       }))
   );
-  // იგივე წესს ბაზაც ამოწმებს (save_report)
-  const isAdmin = previewRole === 'admin';
-  const canEditReport = isAdmin || (targetPn === pn && (!report || report.state === 'draft' || report.state === 'in_correction'));
-
   const employee = employees.find(e => e.personalNumber === targetPn);
   const sumVisits = (items: ReportItem[]) => items.reduce((sum, i) => sum + Number(i.visits || 0), 0);
   const sumMoney = (items: ReportItem[]) => money(items.reduce((sum, i) => sum + Number(i.visits || 0) * Number(i.price || 0), 0));
@@ -235,9 +265,9 @@ export function SpecialistReport() {
     <div>
       <PageHeader title={t('reports')} actions={
         <>
-          <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={!canEditReport || !employee}><Upload size={16} /> {t('upload_excel')}</Button>
+          <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={!canBuild || !employee}><Upload size={16} /> {t('upload_excel')}</Button>
           <input ref={fileInput} type="file" accept=".xlsx" className="hidden" aria-label="რეპორტის Excel ფაილი" onChange={e => chooseFile(e.target.files?.[0])} />
-          <Button variant="secondary" onClick={copyFromPrev} disabled={!canEditReport || !targetPn}><Copy size={16} /> {t('previous_month')}</Button>
+          <Button variant="secondary" onClick={copyFromPrev} disabled={!canBuild || !targetPn}><Copy size={16} /> {t('previous_month')}</Button>
         </>
       } />
       <Card className="p-4 mb-4 flex items-center gap-3 flex-wrap">
@@ -279,7 +309,7 @@ export function SpecialistReport() {
                   <Fragment key={groupIndex}>
                     <tr className="bg-teal-50 font-medium text-teal-950" data-group>
                       <td colSpan={4} className="border-b border-teal-100 px-4 py-2">
-                        {canEditReport ? (
+                        {canBuild ? (
                           <Select value={current?.id ?? ''} aria-label="პროგრამა, დამფინანსებელი, სტატუსი" className="w-full font-medium" onChange={e => changeGroup(group.key, e.target.value)}>
                             {!current && <option value="">{group.key === NO_TARIFF ? 'აირჩიეთ პროგრამა' : `${programName(first.programCode)} · ${funderName(first.funderCode)} · ${statusName(first.statusCode)} — ტარიფი აღარ არის`}</option>}
                             {monthTariffs.filter(x => x === current || freeTariffs.includes(x)).map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}
@@ -292,29 +322,47 @@ export function SpecialistReport() {
                       const plan = planFor(item);
                       rowNumber += 1;
                       return (
-                        <tr key={item.id} className={item.correctionMode ? 'bg-amber-50' : ''}>
+                        <Fragment key={item.id}>
+                        <tr className={item.correctionMode ? 'bg-amber-50' : ''}>
                           <Td className="text-slate-500">{rowNumber}</Td>
-                          <Td>{canEditReport
+                          <Td>{rowEditable(item)
                             ? <Input value={item.childPn} list="report-children" inputMode="numeric" aria-label="ბავშვის პირადი ნომერი" placeholder="პირადი ნომერი" className="w-36" onChange={e => updateRow(item.id, { childPn: e.target.value.trim() })} />
                             : <span className="font-mono text-xs">{item.childPn}</span>}</Td>
-                          <Td>{canEditReport ? (
+                          <Td>{rowEditable(item) ? (
                             <Select value={children.some(c => c.personalNumber === item.childPn) ? item.childPn : ''} aria-label="ბავშვის სახელი" className="w-full min-w-44" onChange={e => updateRow(item.id, { childPn: e.target.value })}>
                               <option value="">{t('dash_placeholder')}</option>
                               {children.map(c => <option key={c.id} value={c.personalNumber}>{c.fullName}</option>)}
                             </Select>
                           ) : childName(item.childPn)}</Td>
                           <Td className="whitespace-nowrap">{visitTimeName(item.visitTime ?? '') || '—'}</Td>
-                          <Td>{canEditReport
+                          <Td>{rowEditable(item)
                             ? <Input type="number" min={1} max={999} aria-label="ვიზიტების რაოდენობა" value={item.visits || ''} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" />
                             : item.visits}</Td>
                           <Td className={plan?.over ? 'font-medium text-red-600' : 'text-slate-600'}>{plan ? `${plan.planned}${plan.over ? ' — გეგმაზე მეტია' : ''}` : '—'}</Td>
                           <Td className="whitespace-nowrap">{lari(Number(item.price || 0))}</Td>
                           <Td className="whitespace-nowrap font-medium">{lari(Number(item.visits || 0) * Number(item.price || 0))}</Td>
-                          {canEditReport && <Td><button aria-label="სტრიქონის წაშლა" onClick={() => removeRow(item.id)} className="p-1 text-red-600"><Trash2 size={16} /></button></Td>}
+                          {canEditReport && <Td>{rowEditable(item) && <button aria-label="სტრიქონის წაშლა" onClick={() => removeRow(item.id)} className="p-1 text-red-600"><Trash2 size={16} /></button>}</Td>}
                         </tr>
+                        {item.correctionMode && (
+                          <tr className="bg-amber-50"><td colSpan={9} className="border-b border-amber-200 px-4 pb-3">
+                            <div className="flex flex-wrap items-center gap-3 text-sm text-amber-900">
+                              <span>დაბრუნდა გასასწორებლად{reasonFor(item) && `: ${reasonFor(item)}`}</span>
+                              {correcting && canEditReport && (
+                                <Select value={item.tariffId ?? ''} aria-label="ჩანაწერის პროგრამა" className="max-w-full" onChange={e => {
+                                  const tariff = monthTariffs.find(x => x.id === e.target.value);
+                                  if (tariff) updateRow(item.id, fromTariff(tariff));
+                                }}>
+                                  {!monthTariffs.some(x => x.id === item.tariffId) && <option value={item.tariffId ?? ''}>აირჩიეთ პროგრამა</option>}
+                                  {monthTariffs.map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}
+                                </Select>
+                              )}
+                            </div>
+                          </td></tr>
+                        )}
+                        </Fragment>
                       );
                     })}
-                    {canEditReport && (
+                    {canBuild && (
                       <tr><td colSpan={9} className="border-b border-slate-200 px-4 py-1.5">
                         <button className="inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:underline" onClick={() => addChild(first)}><Plus size={14} /> ბავშვის დამატება</button>
                       </td></tr>
@@ -324,7 +372,7 @@ export function SpecialistReport() {
               })}
             </tbody>
           </Table>
-          {canEditReport && (
+          {canBuild && (
             <div className="p-4">
               {monthTariffs.length === 0
                 ? <p className="text-sm text-slate-500">ამ თვეში ტარიფი არ არის. ტარიფს დირექტორი ან ადმინი ამატებს.</p>
@@ -339,7 +387,7 @@ export function SpecialistReport() {
           </fieldset>
           {canEditReport && (
             <div className="flex gap-2 border-t p-4">
-              <Button variant="secondary" onClick={() => save('draft')} disabled={saving}>{saving ? 'იტვირთება...' : t('save')}</Button>
+              {canBuild && <Button variant="secondary" onClick={() => save('draft')} disabled={saving}>{saving ? 'იტვირთება...' : t('save')}</Button>}
               <Button onClick={() => save('submitted')} disabled={saving}>{t('submit')}</Button>
             </div>
           )}

@@ -32,6 +32,7 @@ import { useStore } from '../store';
 import { Lang, useLang, useT } from '../i18n';
 import type { Role } from '../types';
 import { ROLE_LABEL } from '../lib/common';
+import { Notifications } from './Notifications';
 
 export type NavKey =
   | 'dashboard' | 'employees' | 'children' | 'users' | 'reference' | 'tariffs'
@@ -77,7 +78,7 @@ const GROUPS: Group[] = [
     items: [
       { key: 'plans', label: 'გეგმები', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
       { key: 'reports', label: 'ანგარიშები', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
-      { key: 'comparison', label: 'შედარება', icon: GitCompare, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'comparison', label: 'შედარება', icon: GitCompare, roles: ['manager', 'director', 'admin'] },
       { key: 'discrepancies', label: 'აცდენები', icon: FileBarChart, roles: ['manager', 'director', 'admin'] },
       { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist', 'manager', 'director', 'admin'] },
       { key: 'closing', label: 'თვის დახურვა', icon: Lock, roles: ['director', 'admin'] },
@@ -308,6 +309,7 @@ export function Layout({
             <p className="mt-1 truncate text-sm font-medium text-slate-700">{formatGeorgianDate(new Date())}</p>
           </div>
 
+          <Notifications />
           <div className="relative">
             <button
               type="button"

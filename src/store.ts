@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import type {
-  Employee, Child, RefItem, Tariff, Report, Deviation,
+  Employee, Child, RefItem, Tariff, Report,
   PayrollEntry, Role,
 } from './types';
-import { getBonusOrders, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getPlanLines, getReports, signIn, signOut } from './lib/api';
+import { getBonusOrders, getDeviations, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getReports, refreshDeviations, signIn, signOut } from './lib/api';
 import type { SessionProfile } from './lib/api';
-import { compareMonth, tariffsForMonth } from './lib/comparison';
+import { tariffsForMonth } from './lib/comparison';
 import { errorText } from './lib/common';
 import { bonusGross, money, payrollTaxes } from './lib/pay';
 import { isSupabaseConfigured } from './lib/supabase';
@@ -24,9 +24,11 @@ interface State {
   funders: RefItem[];
   statuses: RefItem[];
   visitTimes: RefItem[];
+  rejectionReasons: RefItem[];
   tariffs: Tariff[];
   reports: Report[];
-  deviations: Deviation[];
+  /** თვის ანგარიში, რომელიც „ჩასწორებებიდან“ უნდა გაიხსნას. */
+  openReport: { year: number; month: number; employeePn: string } | null;
   payroll: PayrollEntry[];
 
   loadBasics: () => Promise<void>;
@@ -38,14 +40,13 @@ interface State {
 
   upsertEmployee: (e: Employee) => void;
   upsertChild: (c: Child) => void;
-  upsertRef: (kind: 'programs' | 'funders' | 'statuses' | 'visitTimes', r: RefItem) => void;
-  setRefs: (kind: 'programs' | 'funders' | 'statuses' | 'visitTimes', list: RefItem[]) => void;
+  upsertRef: (kind: 'programs' | 'funders' | 'statuses' | 'visitTimes' | 'rejectionReasons', r: RefItem) => void;
+  setRefs: (kind: 'programs' | 'funders' | 'statuses' | 'visitTimes' | 'rejectionReasons', list: RefItem[]) => void;
   setTariffs: (list: Tariff[]) => void;
 
   upsertReport: (r: Report) => void;
 
-  runComparison: (year: number, month: number) => Promise<void>;
-  resolveDeviation: (id: string, state: 'approved' | 'rejected', note: string) => void;
+  refreshReports: () => Promise<void>;
   computePayroll: (year: number, month: number) => Promise<void>;
   addManualPayroll: (entry: Omit<PayrollEntry, 'id'>) => void;
 }
@@ -65,9 +66,10 @@ const emptyData = {
   funders: [],
   statuses: [],
   visitTimes: [],
+  rejectionReasons: [],
   tariffs: [],
   reports: [],
-  deviations: [],
+  openReport: null,
   payroll: [],
 };
 
@@ -161,22 +163,20 @@ export const useStore = create<State>((set, get) => ({
     reports: s.reports.some(x => x.id === r.id) ? s.reports.map(x => x.id === r.id ? r : x) : [...s.reports, r],
   })),
 
-  runComparison: async (year, month) => {
-    const lines = await getPlanLines(year, month);
-    const { reports, tariffs } = get();
-    const deviations = compareMonth(year, month, reports, lines, tariffs, uid);
-    set({ deviations: [...get().deviations.filter(d => !(d.year === year && d.month === month)), ...deviations] });
-  },
-
-  resolveDeviation: (id, state, note) => {
-    set(s => ({ deviations: s.deviations.map(d => d.id === id ? { ...d, state, resolutionNote: note } : d) }));
+  refreshReports: async () => {
+    const pn = get().currentUserPn;
+    const reports = await getReports();
+    if (get().currentUserPn === pn) set({ reports });
   },
 
   // დარიცხული = ფიქსირებული + გამომუშავება რეპორტიდან + თვის ბონუსები
   computePayroll: async (year, month) => {
-    const [fixedById, orders] = await Promise.all([getFixedSalaries(year, month), getBonusOrders({ year, month })]);
+    await refreshDeviations(year, month);
+    const [fixedById, orders, deviations] = await Promise.all([
+      getFixedSalaries(year, month), getBonusOrders({ year, month }), getDeviations({ year, month }), get().refreshReports(),
+    ]);
     const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
-    const { reports, deviations, employees } = get();
+    const { reports, employees } = get();
     const tariffs = tariffsForMonth(get().tariffs, year, month);
     const entries: PayrollEntry[] = [];
 
@@ -188,12 +188,14 @@ export const useStore = create<State>((set, get) => ({
       const report = reports.find(r => r.year === year && r.month === month && r.employeePn === employee.personalNumber && r.state !== 'draft');
       let earned = 0;
       for (const item of report?.items ?? []) {
+        const own = deviations.filter(d => d.employeePn === employee.personalNumber && d.childPn === item.childPn
+          && d.programCode === item.programCode && d.funderCode === item.funderCode && d.statusCode === item.statusCode
+          && d.visitTime === (item.visitTime ?? null));
+        // ანაზღაურდება მხოლოდ დადასტურებული ვიზიტი
+        if (own.some(d => d.kind !== 'price_differs' && d.state !== 'approved')) continue;
         let price = item.price; // ტარიფის ფასი, რომელიც ბაზამ რეპორტის შენახვისას ჩაწერა
         if (item.overridePrice) {
-          const approved = deviations.some(d =>
-            d.year === year && d.month === month && d.employeePn === employee.personalNumber &&
-            d.childPn === item.childPn && d.programCode === item.programCode && d.funderCode === item.funderCode &&
-            d.statusCode === item.statusCode && d.kind === 'price_differs' && d.state === 'approved');
+          const approved = own.some(d => d.kind === 'price_differs' && d.state === 'approved');
           if (!approved) price = tariffs.find(t =>
             t.personalNumber === employee.personalNumber && t.programCode === item.programCode &&
             t.funderCode === item.funderCode && t.statusCode === item.statusCode)?.price ?? 0;

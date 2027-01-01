@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { BonusOrder, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
+import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Report, ReportItem } from '../types';
 
 // ---------- auth ----------
 
@@ -301,7 +301,7 @@ export async function getColleagueVisits(year: number, month: number): Promise<C
   }));
 }
 
-export type RefKind = 'programs' | 'funders' | 'statuses' | 'visit_times';
+export type RefKind = 'programs' | 'funders' | 'statuses' | 'visit_times' | 'rejection_reasons';
 
 export async function getRefs(kind: RefKind): Promise<RefItem[]> {
   const { data, error } = await supabase.from(kind).select('*').order('created_at');
@@ -383,13 +383,14 @@ export async function getReports(): Promise<Report[]> {
   return reportRows.map(row => mapReport(row, itemsByReportId.get(row.id as string) ?? []));
 }
 
-export async function saveReport(r: Report): Promise<Report> {
+/** correcting: დაბრუნებული რეპორტის გასწორება — ერთადერთი შეცდომითი სტრიქონი შეიძლება წაიშალოს. */
+export async function saveReport(r: Report, correcting = false): Promise<Report> {
   // სრულად ცარიელი სტრიქონი გამოტოვდება; ნახევრად შევსებული ჩუმად არ იკარგება
   const filled = r.items.filter(item => item.childPn || item.programCode || item.visits);
   const bad = filled.findIndex(item => !item.childPn || !item.programCode || !item.funderCode || !item.statusCode
     || !Number.isInteger(item.visits) || item.visits < 0 || (r.state === 'submitted' && item.visits < 1));
   if (bad >= 0) throw new Error(`სტრიქონი ${bad + 1}: აირჩიეთ ბავშვი, ტარიფი და ჩაწერეთ ვიზიტების მთელი რიცხვი`);
-  if (r.state === 'submitted' && filled.length === 0) throw new Error('ცარიელი რეპორტი ვერ გაიგზავნება');
+  if (r.state === 'submitted' && filled.length === 0 && !correcting) throw new Error('ცარიელი რეპორტი ვერ გაიგზავნება');
   const items = filled
     .map(item => ({
       child_pn: item.childPn,
@@ -419,16 +420,69 @@ export async function saveReport(r: Report): Promise<Report> {
   return mapReport(reportRow, (itemRows ?? []).map(mapReportItem));
 }
 
+// ---------- deviations ----------
+
+function mapDeviation(r: Record<string, unknown>): Deviation {
+  return {
+    id: r.id as string, year: Number(r.year), month: Number(r.month),
+    employeePn: r.employee_pn as string, childPn: r.child_pn as string,
+    programCode: r.program_code as string, funderCode: r.funder_code as string, statusCode: r.status_code as string,
+    visitTime: (r.visit_time as string | null) ?? null, kind: r.kind as Deviation['kind'],
+    planVisits: Number(r.plan_visits), reportVisits: Number(r.report_visits), ownVisits: Number(r.own_visits),
+    tariffPrice: Number(r.tariff_price), reportPrice: Number(r.report_price),
+    state: r.state as Deviation['state'], resolutionNote: (r.resolution_note as string | null) ?? '',
+    reasonCode: (r.reason_code as string | null) ?? null,
+    decidedBy: (r.decided_by as string | null) ?? null, decidedAt: (r.decided_at as string | null) ?? null,
+  };
+}
+
+/** ბაზა თვის აცდენებს თავიდან ითვლის; მიღებული გადაწყვეტილება რჩება. მხოლოდ მენეჯერი, დირექტორი, ადმინი. */
+export async function refreshDeviations(year: number, month: number): Promise<void> {
+  const { error } = await supabase.rpc('refresh_deviations', { p_year: year, p_month: month });
+  if (error) throw error;
+}
+
+export async function getDeviations(filter: { year: number; month: number } | { state: Deviation['state'] }): Promise<Deviation[]> {
+  const rows = await fetchAll((a, b) => {
+    const select = supabase.from('deviations').select('*');
+    const query = 'state' in filter ? select.eq('state', filter.state) : select.eq('year', filter.year).eq('month', filter.month);
+    return query.order('year', { ascending: false }).order('month', { ascending: false }).order('child_pn').order('id').range(a, b);
+  });
+  return rows.map(mapDeviation);
+}
+
+export async function resolveDeviation(d: Deviation, approve: boolean, reasonCode: string, comment: string): Promise<void> {
+  const { error } = await supabase.rpc('resolve_deviation', {
+    p_id: d.id, p_approve: approve, p_reason_code: approve ? null : reasonCode, p_comment: comment,
+    p_seen_plan: d.planVisits, p_seen_report: d.reportVisits,
+  });
+  if (error) throw error;
+}
+
+// ---------- notifications ----------
+
+/** ბოლო 30 შეტყობინება; ბაზა მხოლოდ საკუთარს აბრუნებს. */
+export async function getNotifications(): Promise<AppNotification[]> {
+  const { data, error } = await supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(30);
+  if (error) throw error;
+  return (data ?? []).map(r => ({ id: r.id, title: r.title, body: r.body, read: !!r.read, createdAt: r.created_at }));
+}
+
+export async function markNotificationsRead(ids: string[]): Promise<void> {
+  const { error } = await supabase.from('notifications').update({ read: true }).in('id', ids);
+  if (error) throw error;
+}
+
 export async function getPeople(role: Role) {
   const [employees, children] = await Promise.all([getEmployees(), role === 'specialist' ? getChildrenBrief() : getChildren()]);
   return { employees, children };
 }
 
 export async function loadBasics(role: Role) {
-  const [people, programs, funders, statuses, visitTimes, tariffs] = await Promise.all([
-    getPeople(role), getRefs('programs'), getRefs('funders'), getRefs('statuses'), getRefs('visit_times'), getTariffs(),
+  const [people, programs, funders, statuses, visitTimes, rejectionReasons, tariffs] = await Promise.all([
+    getPeople(role), getRefs('programs'), getRefs('funders'), getRefs('statuses'), getRefs('visit_times'), getRefs('rejection_reasons'), getTariffs(),
   ]);
-  return { ...people, programs, funders, statuses, visitTimes, tariffs };
+  return { ...people, programs, funders, statuses, visitTimes, rejectionReasons, tariffs };
 }
 
 // ---------- audit ----------
@@ -715,6 +769,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
       ['report_items', 'visit_time'],
     ];
   }
+  if (kind === 'rejection_reasons') return [['deviations', 'reason_code']];
   const col = kind === 'programs' ? 'program_code' : kind === 'funders' ? 'funder_code' : 'status_code';
   return [
     ['tariffs', col],
@@ -725,7 +780,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
   ];
 }
 
-const CODE_PREFIX: Record<Exclude<RefKind, 'visit_times'>, string> = { programs: 'PR', funders: 'FND', statuses: 'ST' };
+const CODE_PREFIX: Record<Exclude<RefKind, 'visit_times'>, string> = { programs: 'PR', funders: 'FND', statuses: 'ST', rejection_reasons: 'RR' };
 
 /** კოდს სისტემა ანიჭებს: PR_001, PR_002… ვიზიტის დროს კოდი მისი სახელია („45 წთ“). */
 function nextRefCode(kind: RefKind, name: string, existing: RefItem[]): string {

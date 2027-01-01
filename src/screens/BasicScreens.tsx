@@ -1132,13 +1132,18 @@ export function Children() {
 
 export function ReferenceData() {
   const t = useT();
-  const { programs, funders, statuses, visitTimes, upsertRef, setRefs } = useStore();
+  const { programs, funders, statuses, visitTimes, rejectionReasons, upsertRef, setRefs } = useStore();
   const actor = useActor();
   const [tab, setTab] = useState<api.RefKind>('programs');
-  const data = tab === 'programs' ? programs : tab === 'funders' ? funders : tab === 'statuses' ? statuses : visitTimes;
+  const data = { programs, funders, statuses, visit_times: visitTimes, rejection_reasons: rejectionReasons }[tab];
+  const tabs: [api.RefKind, string][] = [
+    ['programs', t('programs_tab')], ['funders', t('funders_tab')], ['statuses', t('statuses_tab')],
+    ['visit_times', 'ვიზიტის დრო'], ['rejection_reasons', 'უარის მიზეზები'],
+  ];
   const [editing, setEditing] = useState<(RefItem & { _new?: boolean }) | null>(null);
   const [busy, setBusy] = useState(false);
-  const { toast, notify } = useToast();  const storeRefKind = (kind: api.RefKind) => kind === 'visit_times' ? 'visitTimes' : kind;
+  const { toast, notify } = useToast();
+  const storeRefKind = (kind: api.RefKind) => kind === 'visit_times' ? 'visitTimes' : kind === 'rejection_reasons' ? 'rejectionReasons' : kind;
 
   const canManage = api.canManageReference(actor.role);
   const canApprove = api.canApprove(actor.role);
@@ -1191,13 +1196,8 @@ export function ReferenceData() {
         <Button onClick={() => setEditing({ id: '', code: '', name: '', state: 'pending', _new: true })}>
           <Plus size={16} /> {t('add')}
         </Button>) : undefined} />
-      <div className="flex gap-2 mb-4">
-        {([
-          ['programs', t('programs_tab')],
-          ['funders', t('funders_tab')],
-          ['statuses', t('statuses_tab')],
-          ['visit_times', 'ვიზიტის დრო'],
-        ] as const).map(([k, label]) => (
+      <div className="flex flex-wrap gap-2 mb-4">
+        {tabs.map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-4 py-2 rounded-md text-sm font-medium ${tab === k ? 'bg-teal-700 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{label}</button>
         ))}
       </div>
@@ -1217,7 +1217,7 @@ export function ReferenceData() {
         </Table>)}
       </Card>
       {editing && (
-        <Modal title={tab === 'visit_times' ? 'ვიზიტის დრო' : t(tab === 'programs' ? 'programs_tab' : tab === 'funders' ? 'funders_tab' : 'statuses_tab')} onClose={() => setEditing(null)}>
+        <Modal title={tabs.find(([k]) => k === tab)?.[1] ?? ''} onClose={() => setEditing(null)}>
           <div className="space-y-3">
             {!editing._new && <Field label={t('code')}><div className="font-mono text-sm text-slate-500">{editing.code}</div></Field>}
             <Field label={tab === 'visit_times' ? 'ხანგრძლივობა (მაგ. 45 წთ)' : t('name')}><Input autoFocus className="w-full" aria-label="სახელი" value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} /></Field>
