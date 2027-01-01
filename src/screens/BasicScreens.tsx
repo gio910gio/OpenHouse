@@ -740,9 +740,9 @@ export function Children() {
   const renderActions = (c: Child) => (
     <div className="flex items-center gap-1">
       {canSeeHistory && (
-        <button title="სამედიცინო ისტორია" aria-label="სამედიცინო ისტორია" className="p-1.5 rounded hover:bg-teal-50 text-teal-700"
+        <button title="სამედიცინო ისტორია" aria-label="სამედიცინო ისტორია" className="inline-flex items-center gap-1.5 rounded border border-teal-200 bg-teal-50 px-2 py-1 whitespace-nowrap text-xs font-medium text-teal-800 hover:bg-teal-100"
                 onClick={(e) => { e.stopPropagation(); setHistoryId(c.id); }}>
-          <ClipboardPlus size={14} />
+          <ClipboardPlus size={14} className="shrink-0" /> სამედიცინო ისტორია
         </button>
       )}
       {canManage && (
