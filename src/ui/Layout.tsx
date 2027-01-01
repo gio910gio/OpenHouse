@@ -46,7 +46,8 @@ type Item = { key: NavKey; label: string; icon: typeof LayoutDashboard; roles: R
 type Group = { key: string; title: string; items: Item[] };
 
 const allRoles: Role[] = ['specialist', 'manager', 'director', 'administrator', 'admin'];
-const navGroupsStorageKey = 'open-house-nav-groups';
+// v2: მენიუ თავიდან აკეცილია, ძველი შენახული მდგომარეობა აღარ იკითხება
+const navGroupsStorageKey = 'open-house-nav-groups-v2';
 
 const GROUPS: Group[] = [
   {
@@ -145,7 +146,7 @@ function formatGeorgianDate(date: Date) {
 }
 
 const defaultOpenGroups = GROUPS.reduce<Record<string, boolean>>((acc, group) => {
-  acc[group.key] = true;
+  acc[group.key] = false;
   return acc;
 }, {});
 
