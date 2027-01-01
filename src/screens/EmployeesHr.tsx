@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { RefItem, Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
-import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Trash2, FileDown, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
+import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Trash2, FileDown, AlertTriangle } from 'lucide-react';
 import * as api from '../lib/api';
 import { ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, includesFilter, manageableRoles, todayIso } from '../lib/common';
 import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
+import { PersonNumberInput } from '../ui/PersonNumberInput';
 import {
   downloadEmployeesTemplate,
   parseEmployeesExcel,
@@ -38,7 +39,6 @@ type EmployeeForm = {
   pensionEnrolled: boolean;
 };
 
-type PersonLookupState = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
 
 const STATUS_LABEL: Record<AcctStatus, string> = {
   active: 'აქტიური',
@@ -304,25 +304,25 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
             <thead>
               <tr>
                 <Th>
-                  <div className="space-y-1 min-w-36">
+                  <div className="space-y-1">
                     <span>პირადი ნომერი</span>
                     <Input value={filters.personalNumber} onChange={e => setFilter('personalNumber', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span>სახელი</span>
                     <Input value={filters.firstName} onChange={e => setFilter('firstName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span>გვარი</span>
                     <Input value={filters.lastName} onChange={e => setFilter('lastName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-40">
+                  <div className="space-y-1">
                     <span>როლი</span>
                     <Select value={filters.role} onChange={e => setFilter('role', e.target.value as Role | '')} className="h-8 text-xs">
                       <option value="">ყველა</option>
@@ -331,7 +331,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-40">
+                  <div className="space-y-1">
                     <span>სტატუსი</span>
                     <Select value={filters.status} onChange={e => setFilter('status', e.target.value as EmployeeHrFilters['status'])} className="h-8 text-xs">
                       <option value="">ყველა</option>
@@ -342,19 +342,19 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span>დაქირავება</span>
                     <Input value={filters.hireDate} onChange={e => setFilter('hireDate', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span>წამოსვლა</span>
                     <Input value={filters.leaveDate} onChange={e => setFilter('leaveDate', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-28">
+                  <div className="space-y-1">
                     <span>საპენსიო</span>
                     <Select value={filters.pension} onChange={e => setFilter('pension', e.target.value as EmployeeHrFilters['pension'])} className="h-8 text-xs">
                       <option value="">ყველა</option>
@@ -364,7 +364,7 @@ function EmployeesList({ onOpen }: { onOpen: (id: string) => void }) {
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-28">
+                  <div className="space-y-1">
                     <span>ბანკი</span>
                     <Select value={filters.bank} onChange={e => setFilter('bank', e.target.value as EmployeeHrFilters['bank'])} className="h-8 text-xs">
                       <option value="">ყველა</option>
@@ -1053,60 +1053,9 @@ function EmployeeFormModal({
   const [form, setForm] = useState<EmployeeForm>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [personLookupState, setPersonLookupState] = useState<PersonLookupState>('idle');
-  const [personLookupMessage, setPersonLookupMessage] = useState('');
-  const lookupRequestId = useRef(0);
   const update = <K extends keyof EmployeeForm>(key: K, value: EmployeeForm[K]) => {
     setForm(prev => ({ ...prev, [key]: value }));
   };
-
-  const resetPersonLookup = () => {
-    lookupRequestId.current += 1;
-    setPersonLookupState('idle');
-    setPersonLookupMessage('');
-  };
-
-  const lookupPerson = useCallback(async (personalNumber: string) => {
-    const pn = personalNumber.trim();
-    if (!/^\d{11}$/.test(pn)) {
-      resetPersonLookup();
-      return;
-    }
-    const requestId = ++lookupRequestId.current;
-    setPersonLookupState('loading');
-    setPersonLookupMessage('მიმდინარეობს RS.GE რეესტრში ძებნა...');
-    try {
-      const result = await api.lookupPersonByPersonalNumber(pn);
-      if (lookupRequestId.current !== requestId) return;
-      if (!result.found || (!result.firstName && !result.lastName)) {
-        setPersonLookupState('not-found');
-        setPersonLookupMessage('პირი ვერ მოიძებნა. შეამოწმეთ პირადი ნომერი ან შეიყვანეთ სახელი და გვარი ხელით.');
-        return;
-      }
-
-      setForm(current => {
-        if (current.personalNumber.trim() !== pn) return current;
-        return { ...current, firstName: result.firstName, lastName: result.lastName };
-      });
-      setPersonLookupState('found');
-      setPersonLookupMessage('მონაცემები მოიძებნა. საჭიროების შემთხვევაში შეგიძლიათ შეასწოროთ.');
-    } catch (lookupError) {
-      if (lookupRequestId.current !== requestId) return;
-      setPersonLookupState('error');
-      setPersonLookupMessage(
-        lookupError instanceof Error
-          ? `${lookupError.message}. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.`
-          : 'RS.GE რეესტრთან დაკავშირება ვერ მოხერხდა. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.',
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    const pn = form.personalNumber.trim();
-    if (!/^\d{11}$/.test(pn)) return;
-    const timer = window.setTimeout(() => { void lookupPerson(pn); }, 450);
-    return () => window.clearTimeout(timer);
-  }, [form.personalNumber, lookupPerson]);
 
   const validate = () => {
     if (!form.personalNumber.trim()) return 'პირადი ნომერი სავალდებულოა';
@@ -1122,42 +1071,7 @@ function EmployeeFormModal({
         {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="პ/ნ *">
-            <div className="relative">
-              <Input
-                value={form.personalNumber}
-                maxLength={11}
-                inputMode="numeric"
-                className="w-full pr-11"
-                onChange={e => {
-                  resetPersonLookup();
-                  update('personalNumber', e.target.value.replace(/\D/g, '').slice(0, 11));
-                }}
-                placeholder="11 ციფრი"
-              />
-              <button
-                type="button"
-                title="RS.GE რეესტრში ხელახლა ძებნა"
-                aria-label="RS.GE რეესტრში ხელახლა ძებნა"
-                onClick={() => { void lookupPerson(form.personalNumber); }}
-                disabled={personLookupState === 'loading' || !/^\d{11}$/.test(form.personalNumber.trim())}
-                className="absolute inset-y-0 right-1 my-auto inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {personLookupState === 'loading'
-                  ? <Loader2 size={16} className="animate-spin" />
-                  : <RefreshCw size={16} />}
-              </button>
-            </div>
-            {personLookupMessage && (
-              <div className={`mt-1.5 text-xs ${
-                personLookupState === 'found'
-                  ? 'text-emerald-700'
-                  : personLookupState === 'loading'
-                    ? 'text-slate-500'
-                    : 'text-red-600'
-              }`}>
-                {personLookupMessage}
-              </div>
-            )}
+            <PersonNumberInput value={form.personalNumber} onChange={v => update('personalNumber', v)} onFound={person => setForm(prev => ({ ...prev, ...person }))} />
           </Field>
           <Field label="როლი">
             <Select value={form.role} onChange={e => update('role', e.target.value as Role)}>

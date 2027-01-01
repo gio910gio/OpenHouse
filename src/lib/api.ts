@@ -165,6 +165,10 @@ function mapChild(r: Record<string, unknown>): Child {
     fullName: (r.full_name as string) ?? '',
     birthDate: (r.birth_date as string | null) ?? undefined,
     parentName: (r.parent_name as string | null) ?? undefined,
+    motherPn: (r.mother_pn as string | null) ?? undefined,
+    motherName: (r.mother_name as string | null) ?? undefined,
+    fatherPn: (r.father_pn as string | null) ?? undefined,
+    fatherName: (r.father_name as string | null) ?? undefined,
     phone: (r.phone as string | null) ?? undefined,
     email: (r.email as string | null) ?? undefined,
     address: (r.address as string | null) ?? undefined,
@@ -640,17 +644,24 @@ const TABLE_LABEL: Record<string, string> = {
   manager_plans: 'მენეჯერის გეგმაში', plan_items: 'ძველ გეგმაში', report_items: 'რეპორტში', deviations: 'აცდენებში', tariffs: 'ტარიფში',
 };
 
+/** დედა-მამის სვეტები მხოლოდ მაშინ იგზავნება, როცა შეცვლილია. */
+function childRow(c: Child, old?: Record<string, unknown>) {
+  const row: Record<string, unknown> = {
+    personal_number: c.personalNumber, full_name: c.fullName, birth_date: c.birthDate || null,
+    parent_name: c.parentName || null, phone: cleanPhone(c.phone) ?? null, email: c.email || null,
+    address: c.address || null, note: c.note || null, is_foreigner: !!c.isForeigner,
+  };
+  const parents = { mother_pn: c.motherPn, mother_name: c.motherName, father_pn: c.fatherPn, father_name: c.fatherName };
+  for (const [column, value] of Object.entries(parents)) {
+    const next = value?.trim() || null;
+    if (next !== (old?.[column] ?? null)) row[column] = next;
+  }
+  return row;
+}
+
 export async function createChild(c: Child, actorPn: string): Promise<Child> {
   const { data, error } = await supabase.from('children').insert({
-    personal_number: c.personalNumber,
-    full_name: c.fullName,
-    birth_date: c.birthDate || null,
-    parent_name: c.parentName || null,
-    phone: cleanPhone(c.phone) ?? null,
-    email: c.email || null,
-    address: c.address || null,
-    note: c.note || null,
-    is_foreigner: !!c.isForeigner,
+    ...childRow(c),
     active: false,
     computed_status: 'suspended',
   }).select().maybeSingle();
@@ -664,15 +675,7 @@ export async function updateChild(c: Child, actorPn: string): Promise<Child | nu
   const { data: old, error: eOld } = await supabase.from('children').select('*').eq('id', c.id).maybeSingle();
   if (eOld) throw eOld;
   const { data, error } = await supabase.from('children').update({
-    personal_number: c.personalNumber,
-    full_name: c.fullName,
-    birth_date: c.birthDate || null,
-    parent_name: c.parentName || null,
-    phone: cleanPhone(c.phone) ?? null,
-    email: c.email || null,
-    address: c.address || null,
-    note: c.note || null,
-    is_foreigner: !!c.isForeigner,
+    ...childRow(c, old ?? undefined),
   }).eq('id', c.id).select().maybeSingle();
   if (error) throw error;
   await createAuditLog({ actorPn, action: 'update', entity: 'children', entityId: c.id, oldValue: old, newValue: c });

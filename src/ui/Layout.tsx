@@ -57,11 +57,10 @@ const GROUPS: Group[] = [
   },
   {
     key: 'people',
-    title: 'ადამიანები',
+    title: 'რეგისტრაცია',
     items: [
       { key: 'employees', label: 'თანამშრომლები', icon: Users, roles: ['manager', 'director', 'admin'] },
       { key: 'children', label: 'ბავშვები', icon: Baby, roles: ['manager', 'director', 'administrator', 'admin'] },
-      { key: 'users', label: 'მომხმარებლები', icon: UserCog, roles: ['manager', 'director', 'admin'] },
     ],
   },
   {
@@ -97,6 +96,13 @@ const GROUPS: Group[] = [
       { key: 'pension', label: 'საპენსიო', icon: Wallet, roles: ['director', 'admin'] },
       { key: 'income_tax', label: 'საშემოსავლო', icon: Receipt, roles: ['director', 'admin'] },
       { key: 'net_payout', label: 'ჩასარიცხი თანხა', icon: Banknote, roles: ['director', 'admin'] },
+    ],
+  },
+  {
+    key: 'admin',
+    title: 'ადმინი',
+    items: [
+      { key: 'users', label: 'მომხმარებლები', icon: UserCog, roles: ['manager', 'director', 'admin'] },
     ],
   },
   {

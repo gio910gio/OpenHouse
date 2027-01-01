@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, KeyRound, RefreshCw, Loader2 } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Eye, Upload, FileDown, AlertTriangle, KeyRound } from 'lucide-react';
 import * as api from '../lib/api';
-import { ALL_ROLES, ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, formatDateTime, includesFilter, splitFullName, todayIso, ACTION_LABEL, ENTITY_LABEL } from '../lib/common';
+import { ALL_ROLES, ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, formatDateTime, includesFilter, parentsProblem, splitFullName, todayIso, ACTION_LABEL, ENTITY_LABEL } from '../lib/common';
 import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
+import { PersonNumberInput } from '../ui/PersonNumberInput';
 import { PasswordForm } from './PasswordForm';
 import { DatePicker, formatDateKa } from '../ui/DatePicker';
 import {
@@ -156,37 +157,37 @@ export function Employees() {
             <thead>
               <tr>
                 <Th>
-                  <div className="space-y-1 min-w-36">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>პირადი ნომერი{sortIcon('personalNumber')}</span>
                     <Input value={filters.personalNumber} onChange={e => setFilter('personalNumber', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('firstName')}>სახელი{sortIcon('firstName')}</span>
                     <Input value={filters.firstName} onChange={e => setFilter('firstName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('lastName')}>გვარი{sortIcon('lastName')}</span>
                     <Input value={filters.lastName} onChange={e => setFilter('lastName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-44">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('email')}>ელფოსტა{sortIcon('email')}</span>
                     <Input value={filters.email} onChange={e => setFilter('email', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-32">
+                  <div className="space-y-1">
                     <span>ტელეფონი</span>
                     <Input value={filters.phone} onChange={e => setFilter('phone', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-40">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('role')}>როლი{sortIcon('role')}</span>
                     <Select value={filters.role} onChange={e => setFilter('role', e.target.value as Role | '')} className="h-8 text-xs">
                       <option value="">ყველა</option>
@@ -197,7 +198,7 @@ export function Employees() {
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-36">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>წვდომა{sortIcon('status')}</span>
                     <Select value={filters.status} onChange={e => setFilter('status', e.target.value as EmployeeTableFilters['status'])} className="h-8 text-xs">
                       <option value="">ყველა</option>
@@ -207,7 +208,7 @@ export function Employees() {
                   </div>
                 </Th>
                 <Th>
-                  <div className="space-y-1 min-w-36">
+                  <div className="space-y-1">
                     <span className="cursor-pointer select-none" onClick={() => toggleSort('lastLoginAt')}>ბოლო შესვლა{sortIcon('lastLoginAt')}</span>
                     <Input value={filters.lastLoginAt} onChange={e => setFilter('lastLoginAt', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                   </div>
@@ -326,8 +327,7 @@ export function Employees() {
 }
 
 type ChildDraft = Child & { _new?: boolean };
-type ChildErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone' | 'email', string>>;
-type PersonLookupState = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
+type ChildErrors = Partial<Record<'personalNumber' | 'firstName' | 'lastName' | 'birthDate' | 'phone' | 'email' | 'parents', string>>;
 type ChildTableFilters = {
   personalNumber: string;
   firstName: string;
@@ -365,6 +365,7 @@ function formatPhone(p?: string): string {
   const parts = [tail.slice(0, 3), tail.slice(3, 5), tail.slice(5, 7), tail.slice(7, 9)].filter(Boolean);
   return `+995 ${parts.join(' ')}`.trim();
 }
+const parentNames = (c: Child) => [c.motherName, c.fatherName].filter(Boolean).join(', ') || c.parentName || '';
 function childName(c: Child): { first: string; last: string; full: string } {
   const first = c.firstName ?? '';
   const last = c.lastName ?? '';
@@ -575,10 +576,6 @@ export function Children() {
   const { toast, notify } = useToast();
   const [deleteTarget, setDeleteTarget] = useState<Child | null>(null);
   const [excelOpen, setExcelOpen] = useState(false);
-  const [personLookupState, setPersonLookupState] = useState<PersonLookupState>('idle');
-  const [personLookupMessage, setPersonLookupMessage] = useState('');
-  const [autoLookupEnabled, setAutoLookupEnabled] = useState(false);
-  const lookupRequestId = useRef(0);
 
   const canManage = api.canManageReference(actor.role);
   const canDelete = api.canDelete(actor.role);
@@ -595,7 +592,7 @@ export function Children() {
       if (!includesFilter(nm.first, filters.firstName)) return false;
       if (!includesFilter(nm.last, filters.lastName)) return false;
       if (!includesFilter(c.phone, filters.phone)) return false;
-      if (!includesFilter(c.parentName, filters.parentName)) return false;
+      if (!includesFilter(`${parentNames(c)} ${c.motherPn ?? ''} ${c.fatherPn ?? ''}`, filters.parentName)) return false;
       if (!includesFilter(`${lastVisit} ${formatVisitMonth(lastVisit)}`, filters.lastVisitMonth)) return false;
       if (filters.status && computeChildStatus(c) !== filters.status) return false;
       return true;
@@ -608,7 +605,7 @@ export function Children() {
         if (sortBy === 'lastVisitMonth') return c.lastVisitMonth ?? '';
         if (sortBy === 'birthDate') return c.birthDate ?? '';
         if (sortBy === 'phone') return c.phone ?? '';
-        if (sortBy === 'parentName') return c.parentName ?? '';
+        if (sortBy === 'parentName') return parentNames(c);
         return c.personalNumber;
       };
       const av = pick(a);
@@ -631,9 +628,6 @@ export function Children() {
 
   const openCreate = () => {
     setErrors({});
-    setPersonLookupState('idle');
-    setPersonLookupMessage('');
-    setAutoLookupEnabled(true);
     setEditing({
       id: '', personalNumber: '', fullName: '',
       firstName: '', lastName: '', birthDate: '',
@@ -645,9 +639,6 @@ export function Children() {
 
   const openEdit = (c: Child) => {
     setErrors({});
-    setPersonLookupState('idle');
-    setPersonLookupMessage('');
-    setAutoLookupEnabled(false);
     const nm = childName(c);
     setEditing({
       ...c,
@@ -657,64 +648,7 @@ export function Children() {
     });
   };
 
-  const resetPersonLookup = () => {
-    lookupRequestId.current += 1;
-    setPersonLookupState('idle');
-    setPersonLookupMessage('');
-  };
-
-  const lookupPerson = useCallback(async (personalNumber: string) => {
-    const pn = personalNumber.trim();
-    if (!/^\d{11}$/.test(pn)) {
-      setPersonLookupState('idle');
-      setPersonLookupMessage('');
-      return;
-    }
-    const requestId = ++lookupRequestId.current;
-    setPersonLookupState('loading');
-    setPersonLookupMessage('მიმდინარეობს RS.GE რეესტრში ძებნა...');
-    try {
-      const result = await api.lookupPersonByPersonalNumber(pn);
-      if (lookupRequestId.current !== requestId) return;
-      if (!result.found || (!result.firstName && !result.lastName)) {
-        setPersonLookupState('not-found');
-        setPersonLookupMessage('პირი ვერ მოიძებნა. შეამოწმეთ პირადი ნომერი ან შეიყვანეთ სახელი და გვარი ხელით.');
-        return;
-      }
-      setEditing(current => {
-        if (!current || current.isForeigner || current.personalNumber.trim() !== pn) return current;
-        return { ...current, firstName: result.firstName, lastName: result.lastName };
-      });
-      setErrors(current => ({ ...current, firstName: undefined, lastName: undefined }));
-      setPersonLookupState('found');
-      setPersonLookupMessage('მონაცემები მოიძებნა. საჭიროების შემთხვევაში შეგიძლიათ შეასწოროთ.');
-    } catch (error) {
-      if (lookupRequestId.current !== requestId) return;
-      setPersonLookupState('error');
-      setPersonLookupMessage(
-        error instanceof Error
-          ? `${error.message}. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.`
-          : 'RS.GE რეესტრთან დაკავშირება ვერ მოხერხდა. სახელი და გვარი შეგიძლიათ ხელით შეიყვანოთ.',
-      );
-    }
-  }, []);
-
-  const lookupPersonalNumber = editing?.personalNumber ?? '';
-  const lookupIsForeigner = !!editing?.isForeigner;
-
-  useEffect(() => {
-    if (lookupIsForeigner || !autoLookupEnabled) return;
-    const pn = lookupPersonalNumber.trim();
-    if (!/^\d{11}$/.test(pn)) return;
-    const timer = window.setTimeout(() => { void lookupPerson(pn); }, 450);
-    return () => window.clearTimeout(timer);
-  }, [lookupPersonalNumber, lookupIsForeigner, autoLookupEnabled, lookupPerson]);
-
-  const closeEditor = () => {
-    resetPersonLookup();
-    setAutoLookupEnabled(false);
-    setEditing(null);
-  };
+  const closeEditor = () => setEditing(null);
 
   const validate = (d: ChildDraft): ChildErrors => {
     const errs: ChildErrors = {};
@@ -736,6 +670,7 @@ export function Children() {
       if (isNaN(dt.getTime())) errs.birthDate = 'არასწორი ფორმატი';
       else if (d.birthDate > todayIso()) errs.birthDate = 'მომავლის თარიღი არ შეიძლება';
     }
+    errs.parents = parentsProblem(d) ?? undefined;
     if (cleanPhone(d.phone)) {
       const digits = (d.phone ?? '').replace(/\D/g, '');
       if (digits.length < 12 || digits.length > 13) errs.phone = 'ფორმატი: +995 5XX XX XX XX';
@@ -750,7 +685,7 @@ export function Children() {
     if (!editing) return;
     const errs = validate(editing);
     setErrors(errs);
-    if (Object.keys(errs).length > 0) return;
+    if (Object.values(errs).some(Boolean)) return;
     setBusy(true);
     try {
       const composed = `${editing.firstName ?? ''} ${editing.lastName ?? ''}`.trim();
@@ -842,43 +777,43 @@ export function Children() {
                 <thead>
                   <tr>
                     <Th>
-                      <div className="space-y-1 min-w-36">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('personalNumber')}>{t('personal_number')}{sortIcon('personalNumber')}</span>
                         <Input value={filters.personalNumber} onChange={e => setFilter('personalNumber', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                       </div>
                     </Th>
                     <Th>
-                      <div className="space-y-1 min-w-32">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('firstName')}>სახელი{sortIcon('firstName')}</span>
                         <Input value={filters.firstName} onChange={e => setFilter('firstName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                       </div>
                     </Th>
                     <Th>
-                      <div className="space-y-1 min-w-32">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('lastName')}>გვარი{sortIcon('lastName')}</span>
                         <Input value={filters.lastName} onChange={e => setFilter('lastName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                       </div>
                     </Th>
                     <Th>
-                      <div className="space-y-1 min-w-32">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('phone')}>ტელეფონი{sortIcon('phone')}</span>
                         <Input value={filters.phone} onChange={e => setFilter('phone', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                       </div>
                     </Th>
                     <Th>
-                      <div className="space-y-1 min-w-36">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('parentName')}>მშობელი{sortIcon('parentName')}</span>
                         <Input value={filters.parentName} onChange={e => setFilter('parentName', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                       </div>
                     </Th>
                     <Th>
-                      <div className="space-y-1 min-w-36">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('lastVisitMonth')}>ბოლო ვიზიტი{sortIcon('lastVisitMonth')}</span>
                         <Input value={filters.lastVisitMonth} onChange={e => setFilter('lastVisitMonth', e.target.value)} placeholder="ფილტრი" className="h-8 text-xs" />
                       </div>
                     </Th>
                     <Th>
-                      <div className="space-y-1 min-w-36">
+                      <div className="space-y-1">
                         <span className="cursor-pointer select-none" onClick={() => toggleSort('status')}>სტატუსი{sortIcon('status')}</span>
                         <Select value={filters.status} onChange={e => setFilter('status', e.target.value as ChildTableFilters['status'])} className="h-8 text-xs">
                           <option value="">ყველა</option>
@@ -905,7 +840,7 @@ export function Children() {
                         <Td>{nm.first || '—'}</Td>
                         <Td>{nm.last || '—'}</Td>
                         <Td className="text-slate-700">{formatPhone(c.phone) || '—'}</Td>
-                        <Td className="text-slate-700">{c.parentName || '—'}</Td>
+                        <Td className="text-slate-700">{parentNames(c) || '—'}</Td>
                         <Td>{lastVisitCell(c)}</Td>
                         <Td>{statusBadge(st)}</Td>
                         <Td>{renderActions(c)}</Td>
@@ -935,7 +870,7 @@ export function Children() {
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
                       {c.phone && <div className="truncate">📞 {formatPhone(c.phone)}</div>}
-                      {c.parentName && <div className="truncate">👤 {c.parentName}</div>}
+                      {parentNames(c) && <div className="truncate">👤 {parentNames(c)}</div>}
                       <div>ბოლო ვიზიტი: {lastVisitCell(c)}</div>
                     </div>
                     <div className="mt-2 flex items-center justify-end">{renderActions(c)}</div>
@@ -971,67 +906,27 @@ export function Children() {
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={!!editing.isForeigner}
                 onChange={e => {
-                  const isForeigner = e.target.checked;
-                  resetPersonLookup();
-                  setAutoLookupEnabled(!isForeigner);
-                  setEditing({ ...editing, isForeigner });
+                  setEditing({ ...editing, isForeigner: e.target.checked, personalNumber: '' });
                 }} />
               უცხოელია (პასპორტი/ID)
             </label>
             <Field label="პ/ნ / პასპორტი *">
-              <div className="relative">
-                <Input
-                  value={editing.personalNumber}
-                  maxLength={editing.isForeigner ? 20 : 11}
-                  inputMode={editing.isForeigner ? 'text' : 'numeric'}
-                  className="w-full pr-11"
-                  onChange={e => {
-                    const personalNumber = editing.isForeigner
-                      ? e.target.value
-                      : e.target.value.replace(/\D/g, '').slice(0, 11);
-                    resetPersonLookup();
-                    setAutoLookupEnabled(!editing.isForeigner);
-                    setErrors(current => ({ ...current, personalNumber: undefined }));
-                    setEditing({ ...editing, personalNumber });
-                  }}
-                  placeholder={editing.isForeigner ? 'მაგ: FR-2018-1234' : '11 ციფრი'}
-                />
-                {!editing.isForeigner && (
-                  <button
-                    type="button"
-                    title="RS.GE რეესტრში ხელახლა ძებნა"
-                    aria-label="RS.GE რეესტრში ხელახლა ძებნა"
-                    onClick={() => { setAutoLookupEnabled(true); void lookupPerson(editing.personalNumber); }}
-                    disabled={personLookupState === 'loading' || !/^\d{11}$/.test(editing.personalNumber.trim())}
-                    className="absolute inset-y-0 right-1 my-auto inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {personLookupState === 'loading'
-                      ? <Loader2 size={16} className="animate-spin" />
-                      : <RefreshCw size={16} />}
-                  </button>
-                )}
-              </div>
+              <PersonNumberInput label="ბავშვის პირადი ნომერი" value={editing.personalNumber} foreign={editing.isForeigner ? 'only' : 'never'}
+                onChange={personalNumber => { setErrors(current => ({ ...current, personalNumber: undefined })); setEditing({ ...editing, personalNumber }); }}
+                onFound={person => {
+                  setEditing(current => current && { ...current, ...person });
+                  setErrors(current => ({ ...current, firstName: undefined, lastName: undefined }));
+                }} />
               {errors.personalNumber && <div className="text-xs text-red-600 mt-1">{errors.personalNumber}</div>}
-              {!editing.isForeigner && personLookupMessage && (
-                <div className={`mt-1.5 text-xs ${
-                  personLookupState === 'found'
-                    ? 'text-emerald-700'
-                    : personLookupState === 'loading'
-                      ? 'text-slate-500'
-                      : 'text-red-600'
-                }`}>
-                  {personLookupMessage}
-                </div>
-              )}
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="სახელი *">
-                <Input maxLength={100} value={editing.firstName ?? ''}
+                <Input className="w-full" maxLength={100} value={editing.firstName ?? ''}
                   onChange={e => setEditing({ ...editing, firstName: e.target.value })} />
                 {errors.firstName && <div className="text-xs text-red-600 mt-1">{errors.firstName}</div>}
               </Field>
               <Field label="გვარი *">
-                <Input maxLength={100} value={editing.lastName ?? ''}
+                <Input className="w-full" maxLength={100} value={editing.lastName ?? ''}
                   onChange={e => setEditing({ ...editing, lastName: e.target.value })} />
                 {errors.lastName && <div className="text-xs text-red-600 mt-1">{errors.lastName}</div>}
               </Field>
@@ -1040,18 +935,38 @@ export function Children() {
               <DatePicker value={editing.birthDate ?? ''} onChange={value => setEditing({ ...editing, birthDate: value })} />
               {errors.birthDate && <div className="text-xs text-red-600 mt-1">{errors.birthDate}</div>}
             </Field>
-            <Field label="მშობლის სახელი/გვარი">
-              <Input maxLength={200} value={editing.parentName ?? ''}
-                onChange={e => setEditing({ ...editing, parentName: e.target.value })} />
-            </Field>
+            {([['mother', 'დედა', 'დედის'], ['father', 'მამა', 'მამის']] as const).map(([who, title, of]) => (
+              <fieldset key={who} className="rounded-md border border-slate-200 px-3 pb-3 pt-1">
+                <legend className="px-1 text-sm font-medium text-slate-700">{title}</legend>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="პირადი ნომერი">
+                    <PersonNumberInput label={`${of} პირადი ნომერი`} foreign="allowed" value={editing[`${who}Pn`] ?? ''}
+                      onChange={pn => { setErrors(current => ({ ...current, parents: undefined })); setEditing(current => current && { ...current, [`${who}Pn`]: pn }); }}
+                      onFound={person => setEditing(current => current && { ...current, [`${who}Name`]: `${person.firstName} ${person.lastName}`.trim() })} />
+                  </Field>
+                  <Field label="სახელი, გვარი">
+                    <Input className="w-full" aria-label={`${of} სახელი, გვარი`} maxLength={200} value={editing[`${who}Name`] ?? ''}
+                      onChange={e => setEditing({ ...editing, [`${who}Name`]: e.target.value })} />
+                  </Field>
+                </div>
+              </fieldset>
+            ))}
+            {errors.parents && <div role="alert" className="text-xs text-red-600">{errors.parents}</div>}
+            {editing.parentName && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                ძველ ჩანაწერში მშობელი: <strong>{editing.parentName}</strong>
+                {!editing.motherName && <button type="button" className="underline" onClick={() => setEditing({ ...editing, motherName: editing.parentName, parentName: '' })}>დედაა</button>}
+                {!editing.fatherName && <button type="button" className="underline" onClick={() => setEditing({ ...editing, fatherName: editing.parentName, parentName: '' })}>მამაა</button>}
+              </div>
+            )}
             <Field label="ტელეფონი">
-              <Input type="tel" value={editing.phone ?? ''}
+              <Input className="w-full" type="tel" value={editing.phone ?? ''}
                 onChange={e => setEditing({ ...editing, phone: e.target.value })}
                 placeholder="+995 5XX XX XX XX" />
               {errors.phone && <div className="text-xs text-red-600 mt-1">{errors.phone}</div>}
             </Field>
             <Field label="ელფოსტა">
-              <Input type="email" maxLength={200} value={editing.email ?? ''}
+              <Input className="w-full" type="email" maxLength={200} value={editing.email ?? ''}
                 onChange={e => setEditing({ ...editing, email: e.target.value })}
                 placeholder="example@mail.com" />
               {errors.email && <div className="text-xs text-red-600 mt-1">{errors.email}</div>}
@@ -1110,7 +1025,9 @@ export function Children() {
               <div>
                 <div className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2">საკონტაქტო</div>
                 <div className="grid grid-cols-[120px_1fr] gap-y-2 gap-x-4 text-sm">
-                  <div className="text-slate-500">მშობელი</div><div>{viewing.parentName || '—'}</div>
+                  <div className="text-slate-500">დედა</div><div>{[viewing.motherName, viewing.motherPn].filter(Boolean).join(' · ') || '—'}</div>
+                  <div className="text-slate-500">მამა</div><div>{[viewing.fatherName, viewing.fatherPn].filter(Boolean).join(' · ') || '—'}</div>
+                  {viewing.parentName && <><div className="text-slate-500">მშობელი</div><div>{viewing.parentName}</div></>}
                   <div className="text-slate-500">ტელეფონი</div>
                   <div>{viewing.phone ? <a href={`tel:${viewing.phone.replace(/\s/g, '')}`} className="text-teal-700 hover:underline">{formatPhone(viewing.phone)}</a> : '—'}</div>
                   <div className="text-slate-500">ელფოსტა</div>
@@ -1408,25 +1325,25 @@ export function Tariffs() {
         <Table>
           <thead><tr>
             <Th>
-              <div className="space-y-1 min-w-36">
+              <div className="space-y-1">
                 <div>{t('personal_number')}</div>
                 <Input value={filters.personalNumber} onChange={e => updateFilter('personalNumber', e.target.value)} className="w-full h-8 py-1 text-xs" />
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-32">
+              <div className="space-y-1">
                 <div>სახელი</div>
                 <Input value={filters.firstName} onChange={e => updateFilter('firstName', e.target.value)} className="w-full h-8 py-1 text-xs" />
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-32">
+              <div className="space-y-1">
                 <div>გვარი</div>
                 <Input value={filters.lastName} onChange={e => updateFilter('lastName', e.target.value)} className="w-full h-8 py-1 text-xs" />
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-44">
+              <div className="space-y-1">
                 <div>{t('program')}</div>
                 <Select value={filters.programCode} onChange={e => updateFilter('programCode', e.target.value)} className="w-full h-8 py-1 text-xs">
                   <option value="">ყველა</option>
@@ -1435,7 +1352,7 @@ export function Tariffs() {
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-44">
+              <div className="space-y-1">
                 <div>{t('funder')}</div>
                 <Select value={filters.funderCode} onChange={e => updateFilter('funderCode', e.target.value)} className="w-full h-8 py-1 text-xs">
                   <option value="">ყველა</option>
@@ -1444,7 +1361,7 @@ export function Tariffs() {
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-36">
+              <div className="space-y-1">
                 <div>{t('status')}</div>
                 <Select value={filters.statusCode} onChange={e => updateFilter('statusCode', e.target.value)} className="w-full h-8 py-1 text-xs">
                   <option value="">ყველა</option>
@@ -1453,7 +1370,7 @@ export function Tariffs() {
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-28">
+              <div className="space-y-1">
                 <div>ვიზიტის დრო</div>
                 <Select value={filters.visitTime} onChange={e => updateFilter('visitTime', e.target.value)} className="w-full h-8 py-1 text-xs">
                   <option value="">ყველა</option>
@@ -1462,19 +1379,19 @@ export function Tariffs() {
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-24">
+              <div className="space-y-1">
                 <div>{t('price')}</div>
                 <Input value={filters.price} onChange={e => updateFilter('price', e.target.value)} className="w-full h-8 py-1 text-xs" />
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-32">
+              <div className="space-y-1">
                 <div>ძალაშია თარიღიდან</div>
                 <Input value={filters.validFrom} onChange={e => updateFilter('validFrom', e.target.value)} className="w-full h-8 py-1 text-xs" />
               </div>
             </Th>
             <Th>
-              <div className="space-y-1 min-w-28">
+              <div className="space-y-1">
                 <div>{t('state')}</div>
                 <Select value={filters.active} onChange={e => updateFilter('active', e.target.value)} className="w-full h-8 py-1 text-xs">
                   <option value="">ყველა</option>

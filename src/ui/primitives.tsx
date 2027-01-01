@@ -51,13 +51,13 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 }
 
 export function Table({ children }: { children: ReactNode }) {
-  return <div className="overflow-x-auto"><table className="w-full text-sm">{children}</table></div>;
+  return <div className="overflow-x-auto"><table className="data-table text-sm">{children}</table></div>;
 }
 export function Th({ children }: { children: ReactNode }) {
-  return <th className="text-left font-medium text-slate-600 px-4 py-3 border-b border-slate-200 bg-slate-50">{children}</th>;
+  return <th className="text-left font-medium text-slate-600 px-2 py-1.5 align-top whitespace-nowrap border-b border-slate-200 bg-slate-50">{children}</th>;
 }
 export function Td({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <td className={`px-4 py-3 border-b border-slate-100 ${className}`}>{children}</td>;
+  return <td className={`px-2 py-1.5 border-b border-slate-100 ${className}`}>{children}</td>;
 }
 
 export function Empty({ text }: { text: string }) {

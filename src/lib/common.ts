@@ -17,7 +17,7 @@ export function errorText(error: unknown): string {
   const e = (error && typeof error === 'object' ? error : {}) as { message?: unknown; code?: unknown };
   if (e.code === '23505') return 'ასეთი ჩანაწერი უკვე არსებობს (შეიძლება წაშლილებში)';
   if (e.code === '23503') return 'დაკავშირებული ჩანაწერი არსებობს ან ვერ მოიძებნა';
-  if (e.code === 'PGRST205' || e.code === '42P01') return 'ბაზის ეს ნაწილი ჯერ გაშვებული არ არის';
+  if (e.code === 'PGRST205' || e.code === 'PGRST204' || e.code === '42P01') return 'ბაზის ეს ნაწილი ჯერ გაშვებული არ არის';
   if (e.code === '42501') return 'ამ მოქმედების უფლება არ გაქვთ';
   if (typeof e.message === 'string' && e.message) {
     return /failed to fetch|networkerror|load failed/i.test(e.message) ? 'ინტერნეტთან ან სერვერთან კავშირი არ არის' : e.message;
@@ -50,6 +50,15 @@ export function effectiveName(e: { firstName?: string; lastName?: string; fullNa
 export function cleanPhone(phone?: string): string | undefined {
   const digits = (phone ?? '').replace(/\D/g, '');
   return digits === '' || digits === '995' ? undefined : phone!.trim();
+}
+
+/** მშობლების შეცდომა ან null. ნომერი და სახელი სავალდებულო არ არის. */
+export function parentsProblem(c: { personalNumber: string; motherPn?: string; fatherPn?: string }): string | null {
+  const valid = (pn?: string) => !pn || /^\d{11}$/.test(pn) || (/[A-Za-z]/.test(pn) && /^[A-Za-z0-9-]{5,20}$/.test(pn));
+  if (!valid(c.motherPn) || !valid(c.fatherPn)) return 'მშობლის პირადი ნომერი: 11 ციფრი ან უცხო დოკუმენტი';
+  if (c.motherPn && c.motherPn === c.fatherPn) return 'დედის და მამის პირადი ნომერი ერთნაირია';
+  if ([c.motherPn, c.fatherPn].includes(c.personalNumber)) return 'მშობლის პირადი ნომერი ბავშვისას ემთხვევა';
+  return null;
 }
 
 /** რომელ როლებს მართავს მომხმარებელი. იგივე წესი ბაზაში: app.can_manage_role(). */

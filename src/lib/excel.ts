@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import type { Child, Employee, Role } from '../types';
+import { effectiveName, parentsProblem } from './common';
 
 /**
  * Children Excel upload — UPSERT by personal_number.
@@ -21,6 +22,10 @@ export interface ParsedChildRow {
   lastName?: string;
   birthDate?: string;
   parentName?: string;
+  motherPn?: string;
+  motherName?: string;
+  fatherPn?: string;
+  fatherName?: string;
   phone?: string;
   address?: string;
   note?: string;
@@ -32,12 +37,12 @@ export interface ParseResult { rows: ParsedChildRow[]; errors: ParseError[]; }
 
 const CHILDREN_CANONICAL_HEADER = [
   'personal_number', 'first_name', 'last_name', 'birth_date',
-  'parent_name', 'phone', 'address', 'note', 'is_foreigner',
+  'mother_pn', 'mother_name', 'father_pn', 'father_name', 'parent_name', 'phone', 'address', 'note', 'is_foreigner',
 ];
 
 const CHILDREN_TEMPLATE_HEADER = [
   'პირადი ნომერი', 'სახელი', 'გვარი', 'დაბადების თარიღი',
-  'მშობელი', 'ტელეფონი', 'მისამართი', 'კომენტარი', 'უცხოელი',
+  'დედის პირადი ნომერი', 'დედის სახელი, გვარი', 'მამის პირადი ნომერი', 'მამის სახელი, გვარი', 'ტელეფონი', 'მისამართი', 'კომენტარი', 'უცხოელი',
 ];
 
 const CHILDREN_HEADER_ALIASES: Record<string, string> = {
@@ -48,6 +53,12 @@ const CHILDREN_HEADER_ALIASES: Record<string, string> = {
   გვარი: 'last_name',
   დაბადების_თარიღი: 'birth_date',
   დაბადება: 'birth_date',
+  დედის_პირადი_ნომერი: 'mother_pn',
+  'დედის_სახელი,_გვარი': 'mother_name',
+  დედა: 'mother_name',
+  მამის_პირადი_ნომერი: 'father_pn',
+  'მამის_სახელი,_გვარი': 'father_name',
+  მამა: 'father_name',
   მშობელი: 'parent_name',
   parent: 'parent_name',
   parent_full_name: 'parent_name',
@@ -79,7 +90,7 @@ const CHILDREN_HEADER_ALIASES: Record<string, string> = {
 
 const CHILDREN_EXAMPLE: (string | number)[] = [
   '01234567890', 'ანა', 'ბერიძე', '2018-03-12',
-  'ნინო ბერიძე', '+995 555 12 34 56', 'ქუთაისი, ჭავჭავაძის გამზ. 12',
+  '01234567891', 'ნინო ბერიძე', '', '', '+995 555 12 34 56', 'ქუთაისი, ჭავჭავაძის გამზ. 12',
   '', 'false',
 ];
 
@@ -90,7 +101,7 @@ export function downloadChildrenTemplate() {
   // Reasonable default widths
   ws['!cols'] = [
     { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 12 },
-    { wch: 22 }, { wch: 20 }, { wch: 30 }, { wch: 30 }, { wch: 12 },
+    { wch: 20 }, { wch: 22 }, { wch: 20 }, { wch: 22 }, { wch: 20 }, { wch: 30 }, { wch: 30 }, { wch: 12 },
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Children');
   XLSX.writeFile(wb, 'children-template.xlsx');
@@ -166,6 +177,10 @@ export async function parseChildrenExcel(file: File, existingPns: Set<string>): 
     const last  = cellStr(n.last_name);  if (last)  row.lastName  = last;
     const bd    = dateCell(n.birth_date); if (bd)   row.birthDate = bd;
     const pa    = cellStr(n.parent_name);if (pa)    row.parentName = pa;
+    const mp    = cellStr(n.mother_pn);  if (mp)    row.motherPn  = mp;
+    const mn    = cellStr(n.mother_name);if (mn)    row.motherName = mn;
+    const fp    = cellStr(n.father_pn);  if (fp)    row.fatherPn  = fp;
+    const fn    = cellStr(n.father_name);if (fn)    row.fatherName = fn;
     const ph    = cellStr(n.phone);      if (ph)    row.phone     = ph;
     const ad    = cellStr(n.address);    if (ad)    row.address   = ad;
     const nt    = cellStr(n.note);       if (nt)    row.note      = nt;
@@ -189,6 +204,8 @@ export async function parseChildrenExcel(file: File, existingPns: Set<string>): 
       errors.push({ row: rowNumber, message: 'ახალ ბავშვს სახელი და გვარი სჭირდება' });
       return;
     }
+    const parents = parentsProblem(row);
+    if (parents) { errors.push({ row: rowNumber, message: parents }); return; }
     if (cellStr(n.birth_date) && !row.birthDate) { errors.push({ row: rowNumber, message: `დაბადების ${DATE_HINT}` }); return; }
     rows.push(row);
   });
@@ -209,12 +226,17 @@ export function applyChildrenUpsert(existing: Child[], parsed: ParsedChildRow[])
   for (const p of parsed) {
     const cur = byPn.get(p.personalNumber);
     if (cur) {
-      const next: Child = { ...cur };
+      // ფაილში მხოლოდ სახელი ან მხოლოდ გვარი თუ წერია, მეორე ძველიდან რჩება
+      const name = effectiveName(cur);
+      const next: Child = { ...cur, firstName: name.first, lastName: name.last };
       let changed = false;
       if (p.firstName  !== undefined) { next.firstName  = p.firstName;  changed = true; }
       if (p.lastName   !== undefined) { next.lastName   = p.lastName;   changed = true; }
       if (p.birthDate  !== undefined) { next.birthDate  = p.birthDate;  changed = true; }
       if (p.parentName !== undefined) { next.parentName = p.parentName; changed = true; }
+      for (const key of ['motherPn', 'motherName', 'fatherPn', 'fatherName'] as const) {
+        if (p[key] !== undefined) { next[key] = p[key]; changed = true; }
+      }
       if (p.phone      !== undefined) { next.phone      = p.phone;      changed = true; }
       if (p.address    !== undefined) { next.address    = p.address;    changed = true; }
       if (p.note       !== undefined) { next.note       = p.note;       changed = true; }
@@ -235,6 +257,7 @@ export function applyChildrenUpsert(existing: Child[], parsed: ParsedChildRow[])
         lastName: p.lastName,
         birthDate: p.birthDate,
         parentName: p.parentName,
+        motherPn: p.motherPn, motherName: p.motherName, fatherPn: p.fatherPn, fatherName: p.fatherName,
         phone: p.phone,
         address: p.address,
         note: p.note,

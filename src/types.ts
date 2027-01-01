@@ -62,7 +62,12 @@ export interface Child {
   firstName?: string;
   lastName?: string;
   birthDate?: string;
+  /** ძველი ველი: არ ჩანს, დედაა თუ მამა. */
   parentName?: string;
+  motherPn?: string;
+  motherName?: string;
+  fatherPn?: string;
+  fatherName?: string;
   phone?: string;
   email?: string;
   address?: string;
