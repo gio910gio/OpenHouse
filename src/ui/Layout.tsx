@@ -77,8 +77,8 @@ const GROUPS: Group[] = [
     key: 'workflow',
     title: 'სამუშაო პროცესი',
     items: [
-      { key: 'plans', label: 'გეგმები', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
       { key: 'reports', label: 'თვის რეპორტი', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
+      { key: 'plans', label: 'გეგმები', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
       { key: 'comparison', label: 'შედარება', icon: GitCompare, roles: ['manager', 'director', 'admin'] },
       { key: 'discrepancies', label: 'აცდენები', icon: FileBarChart, roles: ['manager', 'director', 'admin'] },
       { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist', 'manager', 'director', 'admin'] },
