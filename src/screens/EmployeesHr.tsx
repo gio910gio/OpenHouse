@@ -1459,6 +1459,11 @@ function EmploymentPeriodModal({
         </Field>
         <Field label="წასვლის თარიღი">
           <DatePicker value={leaveDate} onChange={setLeaveDate} placeholder="აირჩიეთ წასვლის თარიღი" />
+          {leaveDate && (
+            <p className="mt-1 text-xs text-slate-500">
+              წასვლის თვის ბოლომდე — სრული უფლება, მერე მხოლოდ ნახვა. აპში ბოლო დღე: {formatDateKa(api.lastAccessDate(leaveDate))}
+            </p>
+          )}
         </Field>
         {leaveDate && (
           <Field label="წასვლის მიზეზი">
@@ -1490,7 +1495,7 @@ function LeaveModal({ onClose, onSave }: { onClose: () => void; onSave: (date: s
     <Modal title="წამოსვლის თარიღი" onClose={onClose}>
       <div className="space-y-3">
         <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-md px-3 py-2 leading-5">
-          თანამშრომელს რჩება სრული უფლება წამოსვლის თვის ბოლომდე. შემდეგ 3 თვის განმავლობაში მხოლოდ ნახვის უფლება. 3 თვის შემდეგ — ბათილდება.
+          თანამშრომელს რჩება სრული უფლება წამოსვლის თვის ბოლომდე. მომდევნო თვის ბოლომდე — მხოლოდ ნახვის უფლება. მერე წვდომა წყდება.
         </div>
         <Field label="წამოსვლის თარიღი"><Input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field>
         <div className="flex gap-2 justify-end pt-2">

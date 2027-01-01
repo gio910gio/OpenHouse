@@ -129,7 +129,7 @@ function mapEmployee(r: Record<string, unknown>, pnById: Map<string, string>): E
     manualDisabledBy: (r.manual_disabled_by as string | null) ?? null,
     autoDisabled: !!r.auto_disabled || computedAutoDisabled,
     autoDisabledAt: ((r.auto_disabled_at as string | null) ?? (computedAutoDisabled ? new Date().toISOString() : null)),
-    autoDisabledReason: ((r.auto_disabled_reason as string | null) ?? (computedAutoDisabled ? 'წასვლიდან 3 თვე გავიდა' : null)),
+    autoDisabledReason: ((r.auto_disabled_reason as string | null) ?? (computedAutoDisabled ? 'წასვლის შემდეგ წვდომის ვადა გავიდა' : null)),
     role: (r.role as Role) ?? 'specialist',
     managerPn: r.manager_id ? pnById.get(r.manager_id as string) : undefined,
     active: !!r.active,
@@ -179,15 +179,20 @@ function mapChild(r: Record<string, unknown>): Child {
   };
 }
 
+/**
+ * ბოლო დღე, როცა წასული თანამშრომელი აპში შედის: წასვლის მომდევნო თვის ბოლო.
+ * მაგ. 20.01.2027 → 28.02.2027. იგივე წესი ბაზაში: app.access_ok().
+ */
+export function lastAccessDate(leaveDate?: string | null): string | null {
+  const match = /^(\d{4})-(\d{2})/.exec(leaveDate ?? '');
+  if (!match) return null;
+  return new Date(Date.UTC(+match[1], +match[2] + 1, 0)).toISOString().slice(0, 10);
+}
+
 function shouldAutoDisable(leaveDate?: string | null): boolean {
-  if (!leaveDate) return false;
-  const left = new Date(`${leaveDate.slice(0, 7)}-01T00:00:00`);
-  if (Number.isNaN(left.getTime())) return false;
-  const cutoff = new Date(left);
-  cutoff.setMonth(cutoff.getMonth() + 3);
-  const today = new Date();
-  const currentMonth = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  return currentMonth >= cutoff;
+  const last = lastAccessDate(leaveDate);
+  if (!last) return false;
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tbilisi' }) > last;
 }
 
 function mapRef(r: Record<string, unknown>): RefItem {
@@ -281,12 +286,12 @@ async function persistComputedAutoDisabled(rows: Record<string, unknown>[]) {
     await supabase.from('employees').update({
       auto_disabled: true,
       auto_disabled_at: new Date().toISOString(),
-      auto_disabled_reason: 'წასვლიდან 3 თვე გავიდა',
+      auto_disabled_reason: 'წასვლის შემდეგ წვდომის ვადა გავიდა',
     }).in('id', idsToDisable);
   }
 
   const idsToEnable = rows
-    .filter(r => r.auto_disabled && !r.leave_date)
+    .filter(r => r.auto_disabled && !shouldAutoDisable((r.leave_date as string | null) ?? null))
     .map(r => r.id as string)
     .filter(Boolean);
   if (idsToEnable.length > 0) {
