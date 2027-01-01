@@ -78,7 +78,7 @@ const GROUPS: Group[] = [
     title: 'სამუშაო პროცესი',
     items: [
       { key: 'plans', label: 'გეგმები', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
-      { key: 'reports', label: 'ანგარიშები', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
+      { key: 'reports', label: 'თვის რეპორტი', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
       { key: 'comparison', label: 'შედარება', icon: GitCompare, roles: ['manager', 'director', 'admin'] },
       { key: 'discrepancies', label: 'აცდენები', icon: FileBarChart, roles: ['manager', 'director', 'admin'] },
       { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist', 'manager', 'director', 'admin'] },
@@ -91,7 +91,7 @@ const GROUPS: Group[] = [
     items: [
       { key: 'packages', label: 'პაკეტები', icon: Package, roles: ['manager', 'director', 'administrator', 'admin'] },
       { key: 'balances', label: 'ბალანსები', icon: Coins, roles: ['manager', 'director', 'administrator', 'admin'] },
-      { key: 'monthly_general', label: 'თვის რეპორტი', icon: FileBarChart, roles: ['manager', 'director', 'administrator', 'admin'] },
+      { key: 'monthly_general', label: 'საერთო თვის რეპორტი', icon: FileBarChart, roles: ['manager', 'director', 'administrator', 'admin'] },
       { key: 'bonuses', label: 'ბონუსები', icon: Gift, roles: ['manager', 'director', 'admin'] },
       { key: 'payroll', label: 'ხელფასები', icon: Wallet, roles: ['director', 'admin'] },
       { key: 'my_payroll', label: 'ჩემი ხელფასი', icon: PiggyBank, roles: ['specialist'] },

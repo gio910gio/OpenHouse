@@ -15,7 +15,7 @@ const translations: Record<string, Record<Lang, string>> = {
   reference_data: { ka: 'ცნობარები', en: 'Reference data' },
   tariffs: { ka: 'ტარიფები', en: 'Tariffs' },
   plans: { ka: 'მენეჯერის გეგმა', en: 'Manager plan' },
-  reports: { ka: 'სპეციალისტის რეპორტი', en: 'Specialist report' },
+  reports: { ka: 'თვის რეპორტი', en: 'Monthly report' },
   previous_month: { ka: 'წინა თვის კოპირება', en: 'Previous month copy' },
   comparison: { ka: 'შედარება / გადახრები', en: 'Comparison / Deviations' },
   corrections: { ka: 'ჩასწორებები', en: 'Corrections' },
