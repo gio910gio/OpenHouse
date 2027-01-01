@@ -3,11 +3,12 @@ import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Role, RefItem, Tariff, Employee, Child } from '../types';
-import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Upload, FileDown, AlertTriangle, KeyRound } from 'lucide-react';
+import { Plus, Trash2, Check, Pencil, ChevronUp, ChevronDown, Upload, FileDown, AlertTriangle, KeyRound, ClipboardPlus } from 'lucide-react';
 import * as api from '../lib/api';
 import { ALL_ROLES, ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, formatDateTime, includesFilter, parentsProblem, splitFullName, todayIso, ACTION_LABEL, ENTITY_LABEL } from '../lib/common';
 import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
 import { PersonNumberInput } from '../ui/PersonNumberInput';
+import { MedicalHistory } from './MedicalHistory';
 import { PasswordForm } from './PasswordForm';
 import { DatePicker, formatDateKa } from '../ui/DatePicker';
 import {
@@ -571,6 +572,7 @@ export function Children() {
 
   const [editing, setEditing] = useState<ChildDraft | null>(null);
   const [viewing, setViewing] = useState<Child | null>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
   const [errors, setErrors] = useState<ChildErrors>({});
   const [busy, setBusy] = useState(false);
   const { toast, notify } = useToast();
@@ -732,8 +734,17 @@ export function Children() {
 
   const sortIcon = (key: typeof sortBy) => sortBy !== key ? null : (sortDir === 'asc' ? <ChevronUp size={12} className="inline ml-1" /> : <ChevronDown size={12} className="inline ml-1" />);
 
+  // ვიზიტები რეპორტებიდანაა; რეპორტებს ადმინისტრატორი ვერ კითხულობს (reports_select)
+  const canSeeHistory = actor.role === 'manager' || actor.role === 'director' || actor.role === 'admin';
+
   const renderActions = (c: Child) => (
     <div className="flex items-center gap-1">
+      {canSeeHistory && (
+        <button title="სამედიცინო ისტორია" aria-label="სამედიცინო ისტორია" className="p-1.5 rounded hover:bg-teal-50 text-teal-700"
+                onClick={(e) => { e.stopPropagation(); setHistoryId(c.id); }}>
+          <ClipboardPlus size={14} />
+        </button>
+      )}
       {canManage && (
         <button title="რედაქტირება" className="p-1.5 rounded hover:bg-slate-100 text-slate-700"
                 onClick={(e) => { e.stopPropagation(); openEdit(c); }}>
@@ -754,6 +765,9 @@ export function Children() {
     if (!value) return <span className="text-slate-400">—</span>;
     return <span className="text-xs">{formatVisitMonth(value)}</span>;
   };
+
+  const historyChild = children.find(c => c.id === historyId);
+  if (historyChild) return <MedicalHistory child={historyChild} age={childAge(historyChild.birthDate)} onBack={() => setHistoryId(null)} />;
 
   return (
     <div>
@@ -1047,7 +1061,12 @@ export function Children() {
                 </div>
               )}
 
-              <div className="flex gap-2 pt-2 justify-end">
+              <div className="flex flex-wrap gap-2 pt-2 justify-end">
+                {canSeeHistory && (
+                  <Button variant="secondary" className="mr-auto text-teal-800" onClick={() => { setViewing(null); setHistoryId(viewing.id); }}>
+                    <ClipboardPlus size={14} /> სამედიცინო ისტორია
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={() => setViewing(null)}>{t('close')}</Button>
                 {canManage && (
                   <Button onClick={() => { setViewing(null); openEdit(viewing); }}>
