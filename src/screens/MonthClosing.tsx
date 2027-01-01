@@ -39,6 +39,10 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion(v => v + 1), []);
+  const openDiscrepancies = (show: 'pending' | 'returned') => {
+    useStore.setState({ openDiscrepancies: { year, month, show } });
+    onNavigate('discrepancies');
+  };
 
   useEffect(() => {
     let alive = true;
@@ -85,9 +89,9 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
           ) : (
             <>
               <ul className="divide-y divide-slate-100 pt-2">
-                {status.pending > 0 ? <Line kind="stop" text={`გადასაწყვეტია ${status.pending} აცდენა`} action="აცდენები" onAction={() => onNavigate('discrepancies')} />
+                {status.pending > 0 ? <Line kind="stop" text={`გადასაწყვეტია ${status.pending} აცდენა`} action="აცდენები" onAction={() => openDiscrepancies('pending')} />
                   : <Line kind="ok" text="გადასაწყვეტი აცდენა არ არის" />}
-                {status.inCorrection > 0 && <Line kind="stop" text={`სპეციალისტმა ჯერ არ გაასწორა ${status.inCorrection} ჩანაწერი`} action="ჩასწორებები" onAction={() => onNavigate('corrections')} />}
+                {status.inCorrection > 0 && <Line kind="stop" text={`სპეციალისტმა ჯერ არ გაასწორა ${status.inCorrection} ჩანაწერი`} action="აცდენები" onAction={() => openDiscrepancies('returned')} />}
                 <Line kind={status.reports ? 'ok' : 'warn'} text={`გაგზავნილი რეპორტი: ${status.reports}`} />
                 {status.missing.length > 0 && <Line kind="warn" text={`რეპორტი არ გამოუგზავნია (${status.missing.length}): ${status.missing.join(', ')}`} action="თვის რეპორტი" onAction={() => onNavigate('reports')} />}
                 <Line kind={status.presentations ? 'ok' : 'warn'} text={`გადაგზავნილი წარდგენილი: ${status.presentations}`} />

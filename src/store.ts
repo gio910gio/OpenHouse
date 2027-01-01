@@ -29,6 +29,8 @@ interface State {
   reports: Report[];
   /** თვის ანგარიში, რომელიც „ჩასწორებებიდან“ უნდა გაიხსნას. */
   openReport: { year: number; month: number; employeePn: string } | null;
+  /** სხვა გვერდიდან გასახსნელი თვე „აცდენებში“ */
+  openDiscrepancies: { year: number; month: number; show: 'pending' | 'returned' } | null;
   payroll: PayrollEntry[];
 
   loadBasics: () => Promise<void>;
@@ -70,6 +72,7 @@ const emptyData = {
   tariffs: [],
   reports: [],
   openReport: null,
+  openDiscrepancies: null,
   payroll: [],
 };
 

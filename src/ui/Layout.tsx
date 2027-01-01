@@ -80,7 +80,7 @@ const GROUPS: Group[] = [
       { key: 'reports', label: 'თვის რეპორტი', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
       { key: 'plans', label: 'წარდგენილი', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
       { key: 'discrepancies', label: 'აცდენები', icon: GitCompare, roles: ['manager', 'director', 'admin'] },
-      { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist', 'manager', 'director', 'admin'] },
+      { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist'] },
       { key: 'closing', label: 'თვის დახურვა', icon: Lock, roles: ['director', 'admin'] },
     ],
   },

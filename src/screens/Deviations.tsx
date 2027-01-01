@@ -61,18 +61,22 @@ function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
   return <div className="p-10 text-center text-sm text-red-700">{text}. <button className="underline" onClick={onRetry}>სცადეთ თავიდან</button></div>;
 }
 
-type Show = 'pending' | 'diff' | 'all';
+type Show = 'pending' | 'returned' | 'diff' | 'all';
 
-/** წარდგენილისა და რეპორტის შედარება; აცდენა იქვე დასტურდება ან უარყოფილია. */
-export function Discrepancies() {
+/** სპეციალისტს გასასწორებლად დაუბრუნდა; ფასზე უარი არ ბრუნდება. */
+const isReturned = (d: Deviation) => d.state === 'rejected' && d.kind !== 'price_differs';
+const monthLabel = (year: number, month: number) => `${String(month).padStart(2, '0')}.${year}`;
+
+/** შედარება, გადაწყვეტილება და დაბრუნებული ჩანაწერები ერთ გვერდზე. */
+export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
   const t = useT();
   const names = useNames();
-  const { reports, rejectionReasons, previewRole } = useStore();
+  const { reports, rejectionReasons, previewRole, openDiscrepancies } = useStore();
   const { toast, notify } = useToast();
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [show, setShow] = useState<Show>('diff');
+  const [year, setYear] = useState(openDiscrepancies?.year ?? now.getFullYear());
+  const [month, setMonth] = useState(openDiscrepancies?.month ?? now.getMonth() + 1);
+  const [show, setShow] = useState<Show>(openDiscrepancies?.show ?? 'diff');
   const plan = usePlan(year, month);
   const { list, status, error, reload } = useDeviations(year, month);
   const [decision, setDecision] = useState<{ item: Deviation; approve: boolean } | null>(null);
@@ -80,13 +84,19 @@ export function Discrepancies() {
   const [comment, setComment] = useState('');
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  const [returnedAll, setReturnedAll] = useState<Deviation[]>([]);
+
+  useEffect(() => { useStore.setState({ openDiscrepancies: null }); }, []);
+  useEffect(() => { api.getDeviations({ state: 'rejected' }).then(rows => setReturnedAll(rows.filter(isReturned))).catch(() => undefined); }, [list]);
 
   const canDecide = plan.status === 'ready' && (!plan.closed || previewRole === 'admin');
   const pending = list.filter(d => d.state === 'pending').length;
+  const returned = list.filter(isReturned).length;
+  const otherMonths = [...new Set(returnedAll.filter(d => d.year !== year || d.month !== month).map(d => d.year * 100 + d.month))].sort();
   const rows = compareMonth(year, month, reports, plan.lines)
     .map(r => ({ ...r, deviations: list.filter(d => comparisonKey(plan.lines, d) === r.key) }))
     .map(r => ({ ...r, waiting: r.deviations.some(d => d.state === 'pending') }))
-    .filter(r => show === 'all' || (show === 'pending' ? r.waiting : r.planned !== r.reported || r.deviations.length > 0))
+    .filter(r => show === 'all' || (show === 'pending' ? r.waiting : show === 'returned' ? r.deviations.some(isReturned) : r.planned !== r.reported || r.deviations.length > 0))
     .sort((a, b) => Number(b.waiting) - Number(a.waiting) || names.child(a.childPn).localeCompare(names.child(b.childPn), 'ka') || a.key.localeCompare(b.key));
 
   const ask = (item: Deviation, approve: boolean) => { setDecision({ item, approve }); setReason(''); setComment(''); setProblem(''); };
@@ -127,16 +137,28 @@ export function Discrepancies() {
         <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
         <Select value={show} aria-label="რა გამოჩნდეს" onChange={e => setShow(e.target.value as Show)}>
           <option value="pending">გადასაწყვეტი</option>
+          <option value="returned">დაბრუნებული გასასწორებლად</option>
           <option value="diff">ყველა განსხვავება</option>
           <option value="all">ყველა ბავშვი</option>
         </Select>
-        <div className="ml-auto text-sm text-slate-600">გადასაწყვეტია: <span className="font-semibold text-slate-900">{pending}</span></div>
+        <div className="ml-auto flex flex-wrap gap-x-4 text-sm text-slate-600">
+          <span>გადასაწყვეტია: <span className="font-semibold text-slate-900">{pending}</span></span>
+          <span>სპეციალისტი ასწორებს: <span className="font-semibold text-slate-900">{returned}</span></span>
+        </div>
       </Card>
+      {otherMonths.length > 0 && (
+        <Card className="mb-4 flex flex-wrap items-center gap-2 border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          გასასწორებელი სხვა თვეშიც დარჩა:
+          {otherMonths.map(ym => (
+            <Button key={ym} variant="secondary" className="!px-2.5 !py-1 !text-xs" onClick={() => { setYear(Math.floor(ym / 100)); setMonth(ym % 100); setShow('returned'); }}>{monthLabel(Math.floor(ym / 100), ym % 100)}</Button>
+          ))}
+        </Card>
+      )}
       {plan.closed && !canDecide && <Card className="mb-4 border-violet-200 bg-violet-50 p-4 text-sm text-violet-900">თვე დახურულია, გადაწყვეტილება აღარ იცვლება.</Card>}
       <Card>
         {failed ? <LoadError text={error || 'წარდგენილი ვერ ჩაიტვირთა'} onRetry={() => { plan.reload(); reload(); }} />
           : loading ? <Empty text="იტვირთება..." />
-          : rows.length === 0 ? <Empty text={show === 'pending' ? 'გადასაწყვეტი აცდენა არ არის' : show === 'diff' ? 'განსხვავება არ არის' : 'ამ თვეში არც წარდგენილია და არც გაგზავნილი რეპორტი'} /> : (
+          : rows.length === 0 ? <Empty text={show === 'pending' ? 'გადასაწყვეტი აცდენა არ არის' : show === 'returned' ? 'გასასწორებელი არაფერია' : show === 'diff' ? 'განსხვავება არ არის' : 'ამ თვეში არც წარდგენილია და არც გაგზავნილი რეპორტი'} /> : (
           <Table>
             <thead><tr><Th>{t('child')}</Th><Th>{t('funder')}</Th><Th>დრო</Th><Th>წარდგენილი</Th><Th>რეპორტი</Th><Th>შედეგი</Th><Th>სპეციალისტები</Th></tr></thead>
             <tbody>
@@ -162,7 +184,11 @@ export function Discrepancies() {
                                 </div>
                               )}
                             </div>
-                            <Badge tone={STATE_TONE[d.state]}>{STATE_LABEL[d.state]}</Badge>
+                            <Badge tone={STATE_TONE[d.state]}>{isReturned(d) ? 'დაბრუნებული' : STATE_LABEL[d.state]}</Badge>
+                            {isReturned(d) && <button className="text-xs text-blue-700 underline" onClick={() => {
+                              useStore.setState({ openReport: { year: d.year, month: d.month, employeePn: d.employeePn } });
+                              onOpenReport();
+                            }}>რეპორტის ნახვა</button>}
                             {canDecide && (
                               <div className="flex gap-2">
                                 {d.state !== 'approved' && <Button className="!px-2.5 !py-1 !text-xs" onClick={() => ask(d, true)}>დადასტურება</Button>}
@@ -219,42 +245,40 @@ export function Discrepancies() {
   );
 }
 
-/** დაბრუნებული ჩანაწერები ყველა ღია თვიდან. სპეციალისტს ბაზა მხოლოდ თავისას აძლევს. */
+/** სპეციალისტის გვერდი: მისთვის დაბრუნებული ჩანაწერები ყველა ღია თვიდან. */
 export function Corrections({ onOpenReport }: { onOpenReport: () => void }) {
   const t = useT();
   const names = useNames();
-  const isSpecialist = useStore(s => s.previewRole) === 'specialist';
   const [rows, setRows] = useState<Deviation[] | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(() => {
     setError('');
-    api.getDeviations({ state: 'rejected' }).then(list => setRows(list.filter(d => d.kind !== 'price_differs'))).catch(e => setError(errorText(e)));
+    api.getDeviations({ state: 'rejected' }).then(list => setRows(list.filter(isReturned))).catch(e => setError(errorText(e)));
   }, []);
   useEffect(load, [load]);
 
   return (
     <div>
-      <PageHeader title={t('corrections')} subtitle={isSpecialist ? 'ჩანაწერები, რომლებიც გასასწორებლად დაგიბრუნდათ.' : 'ჩანაწერები, რომლებსაც სპეციალისტი ასწორებს.'} />
+      <PageHeader title={t('corrections')} subtitle="ჩანაწერები, რომლებიც გასასწორებლად დაგიბრუნდათ." />
       <Card>
         {error ? <LoadError text={error} onRetry={load} />
           : rows === null ? <Empty text="იტვირთება..." />
           : rows.length === 0 ? <Empty text="გასასწორებელი არაფერია" /> : (
           <Table>
-            <thead><tr><Th>{t('period')}</Th>{!isSpecialist && <Th>{t('specialist')}</Th>}<Th>{t('child')}</Th><Th>{t('program')}</Th><Th>აცდენა</Th><Th>მიზეზი</Th><Th>{' '}</Th></tr></thead>
+            <thead><tr><Th>{t('period')}</Th><Th>{t('child')}</Th><Th>{t('program')}</Th><Th>აცდენა</Th><Th>მიზეზი</Th><Th>{' '}</Th></tr></thead>
             <tbody>
               {rows.map(d => (
                 <tr key={d.id}>
-                  <Td className="whitespace-nowrap">{String(d.month).padStart(2, '0')}.{d.year}</Td>
-                  {!isSpecialist && <Td>{names.employee(d.employeePn)}</Td>}
+                  <Td className="whitespace-nowrap">{monthLabel(d.year, d.month)}</Td>
                   <Td className="font-medium">{names.child(d.childPn)}</Td>
                   <Td>{names.program(d.programCode)}</Td>
                   <Td>{KIND_LABEL[d.kind]} · {d.ownVisits} ვიზიტი</Td>
                   <Td><div>{names.reason(d.reasonCode)}</div><div className="text-xs text-slate-500">{d.resolutionNote}</div></Td>
                   <Td>
-                    <Button variant={isSpecialist ? 'primary' : 'secondary'} className="!px-3 !py-1.5" onClick={() => {
+                    <Button className="!px-3 !py-1.5" onClick={() => {
                       useStore.setState({ openReport: { year: d.year, month: d.month, employeePn: d.employeePn } });
                       onOpenReport();
-                    }}>{isSpecialist ? <><Pencil size={14} /> გასწორება</> : 'რეპორტის ნახვა'}</Button>
+                    }}><Pencil size={14} /> გასწორება</Button>
                   </Td>
                 </tr>
               ))}

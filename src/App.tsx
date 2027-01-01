@@ -82,7 +82,7 @@ function App() {
       case 'tariffs': return <Tariffs />;
       case 'plans': return <Presentations />;
       case 'reports': return <SpecialistReport />;
-      case 'discrepancies': return <Discrepancies />;
+      case 'discrepancies': return <Discrepancies onOpenReport={() => setNav('reports')} />;
       case 'corrections': return <Corrections onOpenReport={() => setNav('reports')} />;
       case 'closing': return <MonthClosing onNavigate={setNav} />;
       case 'monthly_general': return <MonthlyGeneralReport />;
