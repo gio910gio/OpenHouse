@@ -108,7 +108,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (key: NavKey) => void })
     );
     actions.push(
       [Plus, 'ბავშვის დამატება', 'children'], [CalendarDays, 'წარდგენილი', 'plans'],
-      [ClipboardList, 'რეპორტები', 'reports'], [AlertTriangle, 'შედარება', 'comparison'],
+      [ClipboardList, 'რეპორტები', 'reports'], [AlertTriangle, 'აცდენები', 'discrepancies'],
     );
   }
   actions.push([KeyRound, 'პაროლის შეცვლა', 'settings']);

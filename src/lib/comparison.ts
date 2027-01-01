@@ -34,13 +34,17 @@ export interface ComparisonRow {
   programCodes: string[];
   funderCode: string;
   visitTime: string | null;
-  /** null — ბავშვი გეგმაში არ არის. */
+  /** null — ბავშვი წარდგენილში არ არის. */
   planned: number | null;
   reported: number;
   bySpecialist: { employeePn: string; visits: number }[];
 }
 
-/** გეგმა და რეპორტები ერთად: ერთ ბავშვზე ყველა სპეციალისტის ვიზიტი ჯამდება. დრაფტი არ მონაწილეობს. */
+/** რომელ სტრიქონს ეკუთვნის რეპორტის ჩანაწერი ან აცდენა. */
+export const comparisonKey = (lines: PlanLine[], x: Pick<ReportItem, 'childPn' | 'funderCode' | 'visitTime'>) =>
+  findPlanLine(lines, x)?.id ?? `${base(x)}|${x.visitTime ?? ''}`;
+
+/** წარდგენილი და რეპორტები ერთად: ერთ ბავშვზე ყველა სპეციალისტის ვიზიტი ჯამდება. დრაფტი არ მონაწილეობს. */
 export function compareMonth(year: number, month: number, reports: Report[], lines: PlanLine[]): ComparisonRow[] {
   const rows = new Map<string, ComparisonRow>(lines.map(l => [l.id, {
     key: l.id, childPn: l.childPn, programCodes: [], funderCode: l.funderCode, visitTime: l.visitTime,
@@ -49,7 +53,7 @@ export function compareMonth(year: number, month: number, reports: Report[], lin
   for (const report of reports) {
     if (report.year !== year || report.month !== month || report.state === 'draft') continue;
     for (const item of report.items) {
-      const key = findPlanLine(lines, item)?.id ?? `${base(item)}|${item.visitTime ?? ''}`;
+      const key = comparisonKey(lines, item);
       const row: ComparisonRow = rows.get(key) ?? {
         key, childPn: item.childPn, programCodes: [], funderCode: item.funderCode, visitTime: item.visitTime ?? null,
         planned: null, reported: 0, bySpecialist: [],

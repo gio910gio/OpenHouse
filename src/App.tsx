@@ -13,7 +13,7 @@ import { EmployeesHr } from './screens/EmployeesHr';
 import { Bonuses } from './screens/Bonuses';
 import { Presentations } from './screens/Presentations';
 import { SpecialistReport } from './screens/SpecialistReport';
-import { Comparison, Corrections, DiscrepancyApproval } from './screens/Deviations';
+import { Corrections, Discrepancies } from './screens/Deviations';
 import { MonthClosing, Payroll } from './screens/Workflow';
 import {
   MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
@@ -81,8 +81,7 @@ function App() {
       case 'tariffs': return <Tariffs />;
       case 'plans': return <Presentations />;
       case 'reports': return <SpecialistReport />;
-      case 'comparison': return <Comparison />;
-      case 'discrepancies': return <DiscrepancyApproval />;
+      case 'discrepancies': return <Discrepancies />;
       case 'corrections': return <Corrections onOpenReport={() => setNav('reports')} />;
       case 'closing': return <MonthClosing />;
       case 'monthly_general': return <MonthlyGeneralReport />;

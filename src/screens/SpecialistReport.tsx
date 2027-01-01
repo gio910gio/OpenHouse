@@ -299,7 +299,7 @@ export function SpecialistReport() {
           <datalist id="report-children">{children.map(c => <option key={c.id} value={c.personalNumber}>{c.fullName}</option>)}</datalist>
           <Table>
             <thead><tr>
-              <Th>№</Th><Th>პ/ნ</Th><Th>სახელი, გვარი</Th><Th>ვიზიტის დრო</Th><Th>ვიზიტები</Th><Th>გეგმა</Th><Th>ფასი</Th><Th>ხელფასი</Th>{canEditReport && <Th>{' '}</Th>}
+              <Th>№</Th><Th>პ/ნ</Th><Th>სახელი, გვარი</Th><Th>ვიზიტის დრო</Th><Th>ვიზიტები</Th><Th>წარდგენილი</Th><Th>ფასი</Th><Th>ხელფასი</Th>{canEditReport && <Th>{' '}</Th>}
             </tr></thead>
             <tbody>
               {groups.map((group, groupIndex) => {
@@ -338,7 +338,7 @@ export function SpecialistReport() {
                           <Td>{rowEditable(item)
                             ? <Input type="number" min={1} max={999} aria-label="ვიზიტების რაოდენობა" value={item.visits || ''} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" />
                             : item.visits}</Td>
-                          <Td className={plan?.over ? 'font-medium text-red-600' : 'text-slate-600'}>{plan ? `${plan.planned}${plan.over ? ' — გეგმაზე მეტია' : ''}` : '—'}</Td>
+                          <Td className={plan?.over ? 'font-medium text-red-600' : 'text-slate-600'}>{plan ? `${plan.planned}${plan.over ? ' — მეტია' : ''}` : '—'}</Td>
                           <Td className="whitespace-nowrap">{lari(Number(item.price || 0))}</Td>
                           <Td className="whitespace-nowrap font-medium">{lari(Number(item.visits || 0) * Number(item.price || 0))}</Td>
                           {canEditReport && <Td>{rowEditable(item) && <button aria-label="სტრიქონის წაშლა" onClick={() => removeRow(item.id)} className="p-1 text-red-600"><Trash2 size={16} /></button>}</Td>}

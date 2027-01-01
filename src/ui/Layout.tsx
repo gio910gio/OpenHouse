@@ -36,7 +36,7 @@ import { Notifications } from './Notifications';
 
 export type NavKey =
   | 'dashboard' | 'employees' | 'children' | 'users' | 'reference' | 'tariffs'
-  | 'plans' | 'reports' | 'comparison' | 'discrepancies' | 'corrections'
+  | 'plans' | 'reports' | 'discrepancies' | 'corrections'
   | 'closing' | 'monthly_general' | 'payroll' | 'my_payroll' | 'pension' | 'income_tax' | 'net_payout'
   | 'packages' | 'balances' | 'bonuses'
   | 'close_history' | 'audit' | 'files_history'
@@ -79,8 +79,7 @@ const GROUPS: Group[] = [
     items: [
       { key: 'reports', label: 'თვის რეპორტი', icon: FileSpreadsheet, roles: ['specialist', 'manager', 'director', 'admin'] },
       { key: 'plans', label: 'წარდგენილი', icon: CalendarDays, roles: ['manager', 'director', 'admin'] },
-      { key: 'comparison', label: 'შედარება', icon: GitCompare, roles: ['manager', 'director', 'admin'] },
-      { key: 'discrepancies', label: 'აცდენები', icon: FileBarChart, roles: ['manager', 'director', 'admin'] },
+      { key: 'discrepancies', label: 'აცდენები', icon: GitCompare, roles: ['manager', 'director', 'admin'] },
       { key: 'corrections', label: 'ჩასწორებები', icon: Receipt, roles: ['specialist', 'manager', 'director', 'admin'] },
       { key: 'closing', label: 'თვის დახურვა', icon: Lock, roles: ['director', 'admin'] },
     ],
