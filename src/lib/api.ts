@@ -394,6 +394,22 @@ export async function cancelPresentation(id: string): Promise<void> {
   if (error) throw error;
 }
 
+export interface MonthStatus {
+  closed: boolean; closedAt: string | null; closedBy: string | null; kind: 'manual' | 'auto' | null; comment: string | null;
+  pending: number; inCorrection: number; reports: number; missing: string[]; presentations: number; openPresentations: number;
+}
+
+export async function getMonthStatus(year: number, month: number): Promise<MonthStatus> {
+  const { data, error } = await supabase.rpc('month_status', { p_year: year, p_month: month });
+  if (error) throw error;
+  return data as MonthStatus;
+}
+
+export async function closeMonth(year: number, month: number, comment: string): Promise<void> {
+  const { error } = await supabase.rpc('close_month', { p_year: year, p_month: month, p_comment: comment });
+  if (error) throw error;
+}
+
 export async function reopenMonth(year: number, month: number): Promise<void> {
   const { error } = await supabase.rpc('reopen_month', { p_year: year, p_month: month });
   if (error) throw error;
@@ -539,8 +555,9 @@ export interface AuditRow {
   createdAt: string;
 }
 
-export async function getAuditLogs(limit = 200): Promise<AuditRow[]> {
-  const { data, error } = await supabase.from('audit_log').select('*')
+export async function getAuditLogs(limit = 200, entity?: string): Promise<AuditRow[]> {
+  const all = supabase.from('audit_log').select('*');
+  const { data, error } = await (entity ? all.eq('entity', entity) : all)
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw error;

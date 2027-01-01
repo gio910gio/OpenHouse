@@ -78,7 +78,7 @@ export const ACTION_LABEL: Record<string, string> = {
   issue_temporary_password: 'დროებითი პაროლი', change_password: 'პაროლის შეცვლა',
   add_fixed_salary: 'ფიქსირებული ხელფასი', add_employment_period: 'მუშაობის პერიოდი', update_employment_period: 'პერიოდის შეცვლა',
   presentation_submitted: 'გადაგზავნა', presentation_pending: 'ჩასწორების გაგზავნა', presentation_approved: 'ჩასწორებაზე თანხმობა',
-  presentation_rejected: 'ჩასწორებაზე უარი', presentation_cancelled: 'გაუქმება', month_reopen: 'თვის გახსნა',
+  presentation_rejected: 'ჩასწორებაზე უარი', presentation_cancelled: 'გაუქმება', month_close: 'თვის დახურვა', month_reopen: 'თვის გახსნა',
   bonus_add: 'დამატება', bonus_cancel: 'გაუქმება',
   report_draft: 'რეპორტის შენახვა', report_submitted: 'რეპორტის გაგზავნა',
   deviation_approved: 'დადასტურება', deviation_rejected: 'უარი',
