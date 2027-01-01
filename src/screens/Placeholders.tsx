@@ -13,7 +13,6 @@ export const MonthlyGeneralReport = () => <Placeholder title="საერთო
 export const PensionReport = () => <Placeholder title="საპენსიო რეპორტი" />;
 export const IncomeTaxReport = () => <Placeholder title="საშემოსავლო რეპორტი" />;
 export const NetPayoutReport = () => <Placeholder title="ხელზე ასაღები რეპორტი" />;
-export const MonthCloseHistory = () => <Placeholder title="თვის დახურვის ისტორია" />;
 export const FilesHistory = () => <Placeholder title="ატვირთული ფაილების ისტორია" />;
 export const Packages = () => <Placeholder title="კერძო/საგარანტიო პაკეტები" />;
 export const ChildrenBalances = () => <Placeholder title="ბავშვების ბალანსი" />;

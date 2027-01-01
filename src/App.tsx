@@ -14,10 +14,11 @@ import { Bonuses } from './screens/Bonuses';
 import { Presentations } from './screens/Presentations';
 import { SpecialistReport } from './screens/SpecialistReport';
 import { Corrections, Discrepancies } from './screens/Deviations';
-import { MonthClosing, Payroll } from './screens/Workflow';
+import { MonthCloseHistory, MonthClosing } from './screens/MonthClosing';
+import { Payroll } from './screens/Workflow';
 import {
   MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
-  MonthCloseHistory, FilesHistory, Packages, ChildrenBalances, MyPayroll,
+  FilesHistory, Packages, ChildrenBalances, MyPayroll,
 } from './screens/Placeholders';
 
 type PublicView = 'landing' | 'login' | 'parent-login' | 'parent-dashboard';
@@ -83,7 +84,7 @@ function App() {
       case 'reports': return <SpecialistReport />;
       case 'discrepancies': return <Discrepancies />;
       case 'corrections': return <Corrections onOpenReport={() => setNav('reports')} />;
-      case 'closing': return <MonthClosing />;
+      case 'closing': return <MonthClosing onNavigate={setNav} />;
       case 'monthly_general': return <MonthlyGeneralReport />;
       case 'bonuses': return <Bonuses />;
       case 'payroll': return <Payroll />;
