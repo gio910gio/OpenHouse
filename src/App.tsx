@@ -15,10 +15,10 @@ import { Presentations } from './screens/Presentations';
 import { SpecialistReport } from './screens/SpecialistReport';
 import { Corrections, Discrepancies } from './screens/Deviations';
 import { MonthCloseHistory, MonthClosing } from './screens/MonthClosing';
-import { Payroll } from './screens/Workflow';
+import { MyPayroll, Payroll } from './screens/Payroll';
 import {
   MonthlyGeneralReport, PensionReport, IncomeTaxReport, NetPayoutReport,
-  FilesHistory, Packages, ChildrenBalances, MyPayroll,
+  FilesHistory, Packages, ChildrenBalances,
 } from './screens/Placeholders';
 
 type PublicView = 'landing' | 'login' | 'parent-login' | 'parent-dashboard';

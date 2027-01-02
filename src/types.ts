@@ -213,20 +213,31 @@ export interface AppNotification {
   createdAt: string;
 }
 
-export interface PayrollEntry {
-  id: string;
-  year: number;
-  month: number;
+/** ერთი თანამშრომლის თვის ხელფასი. დახურულ თვეში შენახულია, ღიაში — წინასწარი. */
+export interface PayrollRow {
   employeePn: string;
+  pensionEnrolled: boolean;
+  visits: number;
   fixed: number;
   earned: number;
   bonus: number;
+  addition: number;
   gross: number;
   pension: number;
   incomeTax: number;
   net: number;
-  manual: boolean;
+}
+
+/** ხელით დამატებული (ან მინუსით — დაკავებული) თანხა. */
+export interface PayrollAddition {
+  id: string;
+  year: number;
+  month: number;
+  employeeId: string;
+  amount: number;
   comment: string;
+  createdBy: string;
+  cancelledAt: string | null;
 }
 
 /** ბონუსის ბრძანება: ერთი თვე, ერთი მიზეზი, ერთი ან რამდენიმე თანამშრომელი. */

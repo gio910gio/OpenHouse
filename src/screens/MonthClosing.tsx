@@ -118,7 +118,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
           <div className="space-y-4 text-sm">
             {ask === 'close' ? (
               <>
-                <p>ნამდვილად დავხუროთ {label}? მერე ცვლილებისთვის თვე ჯერ უნდა გაიხსნას.</p>
+                <p>ნამდვილად დავხუროთ {label}? თვის ხელფასი შეინახება და მერე ცვლილებისთვის თვე ჯერ უნდა გაიხსნას.</p>
                 {(status.missing.length > 0 || status.openPresentations > 0 || !status.reports) && (
                   <p className="rounded-md bg-amber-50 p-3 text-amber-900">
                     ყურადღება: {[
@@ -130,7 +130,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
                 )}
                 <Field label="კომენტარი (არ არის სავალდებულო)"><Input value={comment} aria-label="კომენტარი" maxLength={500} className="w-full" onChange={e => setComment(e.target.value)} /></Field>
               </>
-            ) : <p>ნამდვილად გავხსნათ {label}? წარდგენილი, რეპორტები და აცდენები ისევ შეიცვლება.</p>}
+            ) : <p>ნამდვილად გავხსნათ {label}? წარდგენილი, რეპორტები და აცდენები ისევ შეიცვლება. შენახული ხელფასი გაუქმდება და ხელახლა დახურვისას თავიდან დაითვლება.</p>}
             {problem && <div role="alert" className="text-red-600">{problem}</div>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" disabled={busy} onClick={() => setAsk(null)}>არა</Button>
@@ -143,6 +143,11 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
     </div>
   );
 }
+
+const payrollTotal = (payroll: unknown) => {
+  const net = (payroll as { net?: number } | undefined)?.net;
+  return net === undefined ? '—' : `${Number(net).toFixed(2)} ₾`;
+};
 
 export function MonthCloseHistory() {
   const employees = useStore(s => s.employees);
@@ -162,7 +167,7 @@ export function MonthCloseHistory() {
           : rows === null ? <Empty text="იტვირთება..." />
           : rows.length === 0 ? <Empty text="ჩანაწერი ჯერ არ არის" /> : (
           <Table>
-            <thead><tr><Th>თვე</Th><Th>მოქმედება</Th><Th>დრო</Th><Th>ვინ</Th><Th>კომენტარი</Th></tr></thead>
+            <thead><tr><Th>თვე</Th><Th>მოქმედება</Th><Th>დრო</Th><Th>ვინ</Th><Th>ხელზე ასაღები სულ</Th><Th>კომენტარი</Th></tr></thead>
             <tbody>
               {rows.map(r => (
                 <tr key={r.id}>
@@ -170,6 +175,7 @@ export function MonthCloseHistory() {
                   <Td><Badge tone={r.action === 'month_close' ? 'violet' : 'blue'}>{r.action === 'month_close' ? 'დაიხურა' : 'გაიხსნა'}</Badge></Td>
                   <Td className="whitespace-nowrap">{formatDateTime(r.createdAt)}</Td>
                   <Td>{r.details.kind === 'auto' ? 'ავტომატურად' : employees.find(e => e.personalNumber === r.actorPn)?.fullName ?? r.actorPn}</Td>
+                  <Td className="whitespace-nowrap">{payrollTotal(r.details.payroll)}</Td>
                   <Td className="text-slate-600">{r.details.comment ? String(r.details.comment) : '—'}</Td>
                 </tr>
               ))}

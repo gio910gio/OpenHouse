@@ -47,12 +47,3 @@ export function Field({ label, children }: { label: string; children: React.Reac
     </div>
   );
 }
-
-/** ეტაპი, რომლის შედეგიც ბაზაში ჯერ არ ინახება. */
-export function NotSavedBanner() {
-  return (
-    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-      საცდელი ეკრანი: შედეგი ბაზაში ჯერ არ ინახება და გვერდის განახლებისას იშლება.
-    </div>
-  );
-}

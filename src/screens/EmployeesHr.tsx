@@ -4,6 +4,7 @@ import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } 
 import type { BonusOrder, RefItem, Role, FixedSalaryVersion, Tariff, Employee, EmploymentPeriod } from '../types';
 import { Plus, Upload, ArrowLeft, Check, Clock, Pencil, Trash2, FileDown, AlertTriangle } from 'lucide-react';
 import * as api from '../lib/api';
+import { PayrollHistory } from './Payroll';
 import { bonusGross, payrollTaxes } from '../lib/pay';
 import { ROLE_LABEL, canManageEmployee, cleanPhone, effectiveName, errorText, includesFilter, manageableRoles, todayIso } from '../lib/common';
 import { Field, Modal, ToastBar, useActor, useToast } from '../ui/shared';
@@ -694,7 +695,7 @@ const refName = (list: RefItem[], code: string) => list.find(x => x.code === cod
 
 function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   const {
-    employees, tariffs, reports, payroll, programs, funders, statuses,
+    employees, tariffs, reports, programs, funders, statuses,
     upsertEmployee,
   } = useStore();
   const actor = useActor();
@@ -804,9 +805,6 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
   };
 
   const empTariffs = tariffs.filter(t => t.personalNumber === emp.personalNumber && (!t.validTo || t.validTo > (t.validFrom ?? '')));
-
-  const payrollHistory = payroll.filter(p => p.employeePn === emp.personalNumber)
-    .sort((a, b) => b.year - a.year || b.month - a.month);
 
   return (
     <div>
@@ -1016,27 +1014,7 @@ function EmployeeCard({ id, onBack }: { id: string; onBack: () => void }) {
       )}
 
       {tab === 'payroll' && <EmployeeBonuses employee={emp} />}
-      {tab === 'payroll' && (
-        <Card>
-          {payrollHistory.length === 0 ? <Empty text="ხელფასის ჩანაწერი არ მოიძებნა" /> : (
-            <Table>
-              <thead><tr><Th>თვე</Th><Th>Gross</Th><Th>საპენსიო</Th><Th>საშემოსავლო</Th><Th>Net</Th><Th>ტიპი</Th></tr></thead>
-              <tbody>
-                {payrollHistory.map(p => (
-                  <tr key={p.id}>
-                    <Td className="font-mono text-xs">{p.year}-{String(p.month).padStart(2, '0')}</Td>
-                    <Td>{p.gross.toFixed(2)}</Td>
-                    <Td>{p.pension.toFixed(2)}</Td>
-                    <Td>{p.incomeTax.toFixed(2)}</Td>
-                    <Td className="font-medium">{p.net.toFixed(2)}</Td>
-                    <Td>{p.manual ? <Badge tone="amber">ხელით</Badge> : <Badge tone="slate">ავტო</Badge>}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Card>
-      )}
+      {tab === 'payroll' && <PayrollHistory employeePn={emp.personalNumber} employeeId={emp.id} />}
 
       {periodModal && (
         <EmploymentPeriodModal

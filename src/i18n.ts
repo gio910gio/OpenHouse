@@ -75,7 +75,6 @@ const translations: Record<string, Record<Lang, string>> = {
   report_price: { ka: 'რეპორტის ფასი', en: 'Report price' },
   period: { ka: 'პერიოდი', en: 'Period' },
   note: { ka: 'შენიშვნა', en: 'Note' },
-  compute: { ka: 'გამოთვლა', en: 'Compute' },
   dash_placeholder: { ka: '—', en: '—' },
   new_report: { ka: 'ახალი რეპორტი', en: 'New report' },
   select_specialist: { ka: 'აირჩიეთ სპეციალისტი', en: 'Select specialist' },

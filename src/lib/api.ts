@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, TariffRequest, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem } from '../types';
+import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, TariffRequest, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem, PayrollAddition, PayrollRow } from '../types';
 
 // ---------- auth ----------
 
@@ -1068,6 +1068,58 @@ export async function getFixedSalaries(year: number, month: number): Promise<Map
   const rows = await fetchAll((a, b) => supabase.from('employee_fixed_salary_versions').select('*')
     .lte('valid_from', lastDay).or(`valid_to.is.null,valid_to.gte.${lastDay}`).order('valid_from').order('id').range(a, b));
   return new Map(rows.map(r => [r.employee_id as string, Number(r.amount)]));
+}
+
+// ---------- payroll ----------
+
+const mapPayrollRow = (r: Record<string, unknown>): PayrollRow => ({
+  employeePn: r.employee_pn as string, pensionEnrolled: !!r.pension_enrolled, visits: Number(r.visits),
+  fixed: Number(r.fixed), earned: Number(r.earned), bonus: Number(r.bonus), addition: Number(r.addition),
+  gross: Number(r.gross), pension: Number(r.pension), incomeTax: Number(r.income_tax), net: Number(r.net),
+});
+
+export interface PayrollMonth {
+  closed: boolean;
+  /** დახურვის შემდეგ მონაცემი შეიცვალა და შენახულს აღარ ემთხვევა */
+  changed: boolean;
+  openVisits: number; openTariffs: number; rows: PayrollRow[];
+}
+
+export async function getPayrollMonth(year: number, month: number): Promise<PayrollMonth> {
+  const { data, error } = await supabase.rpc('payroll_month', { p_year: year, p_month: month });
+  if (error) throw error;
+  return { ...data, rows: (data.rows as Record<string, unknown>[]).map(mapPayrollRow) };
+}
+
+/** დახურული თვეების შენახული ხელფასი. */
+export async function getPayrollHistory(employeePn: string): Promise<(PayrollRow & { year: number; month: number })[]> {
+  const [{ data, error }, { data: closings, error: closingsError }] = await Promise.all([
+    supabase.from('payroll_entries').select('*').eq('employee_pn', employeePn).order('year', { ascending: false }).order('month', { ascending: false }),
+    supabase.from('month_closings').select('year, month').eq('closed', true),
+  ]);
+  if (error ?? closingsError) throw error ?? closingsError;
+  const closed = new Set((closings ?? []).map(c => `${c.year}-${c.month}`));
+  return (data ?? []).filter(r => closed.has(`${r.year}-${r.month}`)).map(r => ({ ...mapPayrollRow(r), year: Number(r.year), month: Number(r.month) }));
+}
+
+export async function getPayrollAdditions(filter: { year: number; month: number } | { employeeId: string }): Promise<PayrollAddition[]> {
+  const select = supabase.from('payroll_additions').select('*');
+  const { data, error } = await ('employeeId' in filter ? select.eq('employee_id', filter.employeeId) : select.eq('year', filter.year).eq('month', filter.month)).order('created_at');
+  if (error) throw error;
+  return (data ?? []).map(r => ({
+    id: r.id as string, year: Number(r.year), month: Number(r.month), employeeId: r.employee_id as string, amount: Number(r.amount),
+    comment: r.comment as string, createdBy: r.created_by as string, cancelledAt: r.cancelled_at as string | null,
+  }));
+}
+
+export async function addPayrollAddition(year: number, month: number, employeeId: string, amount: number, comment: string): Promise<void> {
+  const { error } = await supabase.rpc('add_payroll_addition', { p_year: year, p_month: month, p_employee_id: employeeId, p_amount: amount, p_comment: comment });
+  if (error) throw error;
+}
+
+export async function cancelPayrollAddition(id: string): Promise<void> {
+  const { error } = await supabase.rpc('cancel_payroll_addition', { p_id: id });
+  if (error) throw error;
 }
 
 // ---------- bonuses ----------

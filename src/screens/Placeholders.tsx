@@ -16,4 +16,3 @@ export const NetPayoutReport = () => <Placeholder title="ხელზე ას�
 export const FilesHistory = () => <Placeholder title="ატვირთული ფაილების ისტორია" />;
 export const Packages = () => <Placeholder title="კერძო/საგარანტიო პაკეტები" />;
 export const ChildrenBalances = () => <Placeholder title="ბავშვების ბალანსი" />;
-export const MyPayroll = () => <Placeholder title="ჩემი ხელფასი" />;

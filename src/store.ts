@@ -1,13 +1,10 @@
 import { create } from 'zustand';
 import type {
-  Employee, Child, RefItem, Tariff, Report,
-  PayrollEntry, Role,
+  Employee, Child, RefItem, Tariff, Report, Role,
 } from './types';
-import { getBonusOrders, getDeviations, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getReports, refreshDeviations, signIn, signOut } from './lib/api';
+import { getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getReports, signIn, signOut } from './lib/api';
 import type { SessionProfile } from './lib/api';
-import { findTariff, tariffsForMonth } from './lib/comparison';
 import { errorText } from './lib/common';
-import { bonusGross, money, payrollTaxes } from './lib/pay';
 import { isSupabaseConfigured } from './lib/supabase';
 
 interface State {
@@ -31,7 +28,6 @@ interface State {
   openReport: { year: number; month: number; employeePn: string } | null;
   /** სხვა გვერდიდან გასახსნელი თვე „აცდენებში“ */
   openDiscrepancies: { year: number; month: number; show: 'pending' | 'returned' } | null;
-  payroll: PayrollEntry[];
 
   loadBasics: () => Promise<void>;
   /** თანამშრომლებისა და ბავშვების სიის განახლება; loadBasics-ისგან განსხვავებით გახსნილ გვერდს არ ხურავს. */
@@ -49,11 +45,7 @@ interface State {
   upsertReport: (r: Report) => void;
 
   refreshReports: () => Promise<void>;
-  computePayroll: (year: number, month: number) => Promise<void>;
-  addManualPayroll: (entry: Omit<PayrollEntry, 'id'>) => void;
 }
-
-function uid() { return Math.random().toString(36).slice(2, 10); }
 
 // გასვლისას მეხსიერებიდან ყველაფერი იშლება.
 const emptyData = {
@@ -73,7 +65,6 @@ const emptyData = {
   reports: [],
   openReport: null,
   openDiscrepancies: null,
-  payroll: [],
 };
 
 export const useStore = create<State>((set, get) => ({
@@ -171,47 +162,4 @@ export const useStore = create<State>((set, get) => ({
     const reports = await getReports();
     if (get().currentUserPn === pn) set({ reports });
   },
-
-  // დარიცხული = ფიქსირებული + გამომუშავება რეპორტიდან + თვის ბონუსები
-  computePayroll: async (year, month) => {
-    await refreshDeviations(year, month);
-    const [fixedById, orders, deviations] = await Promise.all([
-      getFixedSalaries(year, month), getBonusOrders({ year, month }), getDeviations({ year, month }), get().refreshReports(),
-    ]);
-    const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
-    const { reports, employees } = get();
-    const tariffs = tariffsForMonth(get().tariffs, year, month);
-    const entries: PayrollEntry[] = [];
-
-    for (const employee of employees) {
-      const left = !!employee.leaveDate && employee.leaveDate < monthStart;
-      const fixed = left ? 0 : fixedById.get(employee.id) ?? 0;
-      const bonus = orders.filter(o => !o.cancelledAt).flatMap(o => o.lines.filter(l => l.employeeId === employee.id)
-        .map(l => bonusGross(l.amount, o.taxMode, !!employee.pensionEnrolled))).reduce((sum, x) => sum + x, 0);
-      const report = reports.find(r => r.year === year && r.month === month && r.employeePn === employee.personalNumber && r.state !== 'draft');
-      let earned = 0;
-      for (const item of report?.items ?? []) {
-        const own = deviations.filter(d => d.employeePn === employee.personalNumber && d.childPn === item.childPn
-          && d.programCode === item.programCode && d.funderCode === item.funderCode && d.statusCode === item.statusCode
-          && d.visitTime === (item.visitTime ?? null));
-        // ანაზღაურდება მხოლოდ დადასტურებული ვიზიტი
-        if (own.some(d => d.kind !== 'price_differs' && d.state !== 'approved')) continue;
-        let price = item.price; // ტარიფის ფასი, რომელიც ბაზამ რეპორტის შენახვისას ჩაწერა
-        if (item.overridePrice) {
-          const approved = own.some(d => d.kind === 'price_differs' && d.state === 'approved');
-          if (!approved) price = findTariff(tariffs, employee.personalNumber, item)?.price ?? 0;
-        }
-        earned += price * item.visits;
-      }
-      const gross = money(fixed + earned + bonus);
-      if (gross === 0) continue;
-      entries.push({
-        id: uid(), year, month, employeePn: employee.personalNumber, fixed, earned: money(earned), bonus: money(bonus), gross,
-        ...payrollTaxes(gross, !!employee.pensionEnrolled), manual: false, comment: '',
-      });
-    }
-    set(s => ({ payroll: [...s.payroll.filter(p => !(p.year === year && p.month === month && !p.manual)), ...entries] }));
-  },
-
-  addManualPayroll: (entry) => set(s => ({ payroll: [...s.payroll, { ...entry, id: uid() }] })),
 }));
