@@ -1062,12 +1062,35 @@ export async function addFixedSalaryVersion(args: {
   await createAuditLog({ actorPn, action: 'add_fixed_salary', entity: 'employees', entityId: args.employeeId, newValue: args });
 }
 
-/** ფიქსირებული ხელფასი თვის ბოლო დღის მდგომარეობით: თანამშრომლის ID → თანხა. */
-export async function getFixedSalaries(year: number, month: number): Promise<Map<string, number>> {
-  const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-  const rows = await fetchAll((a, b) => supabase.from('employee_fixed_salary_versions').select('*')
-    .lte('valid_from', lastDay).or(`valid_to.is.null,valid_to.gte.${lastDay}`).order('valid_from').order('id').range(a, b));
-  return new Map(rows.map(r => [r.employee_id as string, Number(r.amount)]));
+export interface PayrollInputs {
+  fixed: { employeeId: string; amount: number; from: string; to: string | null }[];
+  bonuses: { employeeId: string; year: number; month: number; amount: number; taxMode: BonusOrder['taxMode'] }[];
+  additions: { employeeId: string; year: number; month: number; amount: number }[];
+  /** დახურული თვეების შენახული ხელფასი */
+  saved: (PayrollRow & { year: number; month: number })[];
+  closed: Set<string>;
+}
+
+/** ხელფასის შემადგენლები ყველა თვეზე. ბაზა თითოს აძლევს მხოლოდ იმას, რისი ნახვის უფლებაც აქვს. */
+export async function getPayrollInputs(): Promise<PayrollInputs> {
+  const [fixed, bonuses, additions, saved, closings] = await Promise.all([
+    fetchAll((a, b) => supabase.from('employee_fixed_salary_versions').select('*').order('id').range(a, b)),
+    fetchAll((a, b) => supabase.from('employee_bonuses').select('id, employee_id, amount, bonus_orders!inner(year, month, tax_mode, cancelled_at)').order('id').range(a, b)),
+    fetchAll((a, b) => supabase.from('payroll_additions').select('*').is('cancelled_at', null).order('id').range(a, b)),
+    fetchAll((a, b) => supabase.from('payroll_entries').select('*').order('id').range(a, b)),
+    fetchAll((a, b) => supabase.from('month_closings').select('id, year, month').eq('closed', true).order('id').range(a, b)),
+  ]);
+  const closed = new Set(closings.map(c => `${c.year}-${c.month}`));
+  return {
+    closed,
+    fixed: fixed.map(r => ({ employeeId: r.employee_id as string, amount: Number(r.amount), from: r.valid_from as string, to: r.valid_to as string | null })),
+    bonuses: bonuses.flatMap(r => {
+      const o = r.bonus_orders as unknown as { year: number; month: number; tax_mode: BonusOrder['taxMode']; cancelled_at: string | null };
+      return o.cancelled_at ? [] : [{ employeeId: r.employee_id as string, year: o.year, month: o.month, amount: Number(r.amount), taxMode: o.tax_mode }];
+    }),
+    additions: additions.map(r => ({ employeeId: r.employee_id as string, year: Number(r.year), month: Number(r.month), amount: Number(r.amount) })),
+    saved: saved.filter(r => closed.has(`${r.year}-${r.month}`)).map(r => ({ ...mapPayrollRow(r), year: Number(r.year), month: Number(r.month) })),
+  };
 }
 
 // ---------- payroll ----------

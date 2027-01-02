@@ -12,7 +12,7 @@ import { Employees, Children, ReferenceData, Tariffs, Settings, AuditLog } from 
 import { EmployeesHr } from './screens/EmployeesHr';
 import { Bonuses } from './screens/Bonuses';
 import { Presentations } from './screens/Presentations';
-import { SpecialistReport } from './screens/SpecialistReport';
+import { Reports } from './screens/Reports';
 import { Corrections, Discrepancies } from './screens/Deviations';
 import { MonthCloseHistory, MonthClosing } from './screens/MonthClosing';
 import { MyPayroll, Payroll } from './screens/Payroll';
@@ -81,7 +81,7 @@ function App() {
       case 'reference': return <ReferenceData />;
       case 'tariffs': return <Tariffs />;
       case 'plans': return <Presentations />;
-      case 'reports': return <SpecialistReport />;
+      case 'reports': return <Reports />;
       case 'discrepancies': return <Discrepancies onOpenReport={() => setNav('reports')} />;
       case 'corrections': return <Corrections onOpenReport={() => setNav('reports')} />;
       case 'closing': return <MonthClosing onNavigate={setNav} />;

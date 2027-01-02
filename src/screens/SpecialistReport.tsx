@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { useT } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import type { Deviation, RefItem, Report, ReportItem, Tariff, TariffRequest } from '../types';
-import { Plus, Copy, Pencil, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Plus, Copy, Pencil, Trash2, Upload } from 'lucide-react';
 import * as api from '../lib/api';
 import { MonthPicker } from '../ui/MonthPicker';
 import { MONTHS_FULL } from '../ui/DatePicker';
@@ -12,25 +12,30 @@ import { Field, Modal, ToastBar, useToast } from '../ui/shared';
 import { errorText } from '../lib/common';
 import { usePlan } from '../lib/usePlan';
 import { findPlanLine, findTariff, tariffsForMonth } from '../lib/comparison';
-import { money, payrollTaxes } from '../lib/pay';
+import { money } from '../lib/pay';
+import { useReportMoney } from '../lib/useReportMoney';
 import { parseReportExcel, type ReportExcelResult } from '../lib/reportExcel';
 
 /** price მხოლოდ ახალ, დაუმტკიცებელ ტარიფზე იკითხება; დანარჩენი ფასები ტარიფიდან მოდის */
 type GroupHead = Pick<ReportItem, 'programCode' | 'funderCode' | 'statusCode' | 'visitTime' | 'price'>;
 const groupKey = (i: Omit<GroupHead, 'price'>) => [i.programCode, i.funderCode, i.statusCode, i.visitTime ?? ''].join('|');
 
+export const REPORT_TONE = { draft: 'slate', submitted: 'blue', in_correction: 'amber', finalized: 'green' } as const;
+
 function uid() { return Math.random().toString(36).slice(2, 10); }
 
-export function SpecialistReport() {
+export interface OpenReport { year: number; month: number; employeePn: string }
+
+/** ერთი რეპორტი: შევსება, გასწორება და ნახვა. სია — Reports.tsx-ში. */
+export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack: () => void }) {
   const t = useT();
-  const { reports, children, programs, funders, statuses, visitTimes, tariffs, rejectionReasons, currentUserPn, previewRole, upsertReport, refreshReports, employees, openReport } = useStore();
-  const now = new Date();
-  const [year, setYear] = useState(openReport?.year ?? now.getFullYear());
-  const [month, setMonth] = useState(openReport?.month ?? now.getMonth() + 1);
+  const { reports, children, programs, funders, statuses, visitTimes, tariffs, rejectionReasons, currentUserPn, previewRole, upsertReport, refreshReports, employees } = useStore();
+  const [year, setYear] = useState(start.year);
+  const [month, setMonth] = useState(start.month);
   const pn = currentUserPn ?? '';
   const isSpecialist = previewRole === 'specialist';
   const { toast, notify } = useToast();
-  const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : openReport?.employeePn ?? '');
+  const [selectedPn, setSelectedPn] = useState(isSpecialist ? pn : start.employeePn);
   const targetPn = isSpecialist ? pn : selectedPn;
   const [saving, setSaving] = useState(false);
   const [colleagueVisits, setColleagueVisits] = useState<api.ColleagueVisit[]>([]);
@@ -53,32 +58,23 @@ export function SpecialistReport() {
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
   const [upload, setUpload] = useState<(ReportExcelResult & { fileName: string }) | null>(null);
-  const [fixedById, setFixedById] = useState<Map<string, number> | null>(null);
-  const seesFixed = isSpecialist || previewRole === 'director' || previewRole === 'admin';
-
-  // ფიქსირებულს ბაზა აძლევს მხოლოდ თვითონ თანამშრომელს, დირექტორს და ადმინს
-  useEffect(() => {
-    setFixedById(null);
-    if (!seesFixed) return;
-    let alive = true;
-    api.getFixedSalaries(year, month).then(x => { if (alive) setFixedById(x); }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [seesFixed, year, month]);
-
   // მენეჯერის უარი ან თანხმობა რეპორტს სხვა ეკრანიდან ცვლის
   useEffect(() => {
-    useStore.setState({ openReport: null });
     refreshReports().catch(() => undefined);
   }, [refreshReports]);
 
   // ეკრანზე ჩაწერილი შეუნახავი სტრიქონები რჩება, სანამ ბაზაში ეს რეპორტი არ შეიცვლება
   const savedKey = JSON.stringify(existing ?? null);
+  const isAdmin = previewRole === 'admin';
+  /** რეპორტი თუ ჯერ არ არის, ვისაც შევსება შეუძლია, ცარიელი ფორმა მაშინვე ეხსნება */
+  const blank = (): Report => ({ id: uid(), year, month, employeePn: targetPn, state: 'draft', items: [] });
   useEffect(() => {
     const saved = JSON.parse(savedKey) as Report | null;
-    setReport(saved ? linked(sorted(saved)) : null);
+    setReport(saved ? linked(sorted(saved)) : targetPn && (isAdmin || targetPn === pn) ? blank() : null);
     setEmptyHeads([]); setAddingTo(null); setChanging(null);
   }, [year, month, targetPn, savedKey]);
 
+  const { moneyOf } = useReportMoney(savedKey);
   const [returned, setReturned] = useState<Deviation[]>([]);
   useEffect(() => {
     setReturned([]);
@@ -109,7 +105,12 @@ export function SpecialistReport() {
     return { ...r, items: r.items.map(i => i.tariffId ? i : { ...i, ...withTariff(i) }) };
   }
 
-  const createNew = () => setReport({ id: uid(), year, month, employeePn: targetPn, state: 'draft', items: [] });
+  const back = () => {
+    const content = (items: ReportItem[]) => items.map(i => [groupKey(i), i.childPn, i.visits, i.tariffId ? '' : i.price].join()).sort().join(';');
+    const saved = existing ? linked(existing) : null;
+    if (canEditReport && report && content(report.items) !== content(saved?.items ?? []) && !confirm('შეუნახავი ცვლილება დაიკარგება. დავბრუნდეთ სიაში?')) return;
+    onBack();
+  };
 
   const monthTariffs = tariffsForMonth(tariffs, year, month).filter(x => x.personalNumber === targetPn);
 
@@ -222,7 +223,6 @@ export function SpecialistReport() {
   };
   const childName = (childPn: string) => children.find(c => c.personalNumber === childPn)?.fullName ?? childPn;
 
-  const isAdmin = previewRole === 'admin';
   /** სპეციალისტს დაბრუნებულ რეპორტში მხოლოდ უარყოფილი სტრიქონი ეხსნება. ადმინი ყველაფერს ცვლის. */
   const correcting = report?.state === 'in_correction' && !isAdmin;
   // იგივე წესს ბაზაც ამოწმებს (save_report)
@@ -268,19 +268,18 @@ export function SpecialistReport() {
   const employee = employees.find(e => e.personalNumber === targetPn);
   const sumVisits = (items: ReportItem[]) => items.reduce((sum, i) => sum + Number(i.visits || 0), 0);
   const sumMoney = (items: ReportItem[]) => money(items.reduce((sum, i) => sum + Number(i.visits || 0) * Number(i.price || 0), 0));
-  const earned = sumMoney(report?.items ?? []);
-  const fixed = employee && fixedById ? fixedById.get(employee.id) ?? 0 : null;
-  const gross = fixed === null ? null : money(fixed + earned);
+  const total = report ? moneyOf(report) : null;
   const lari = (n: number) => `${n.toFixed(2)} ₾`;
   const summary: [string, string][] = [
     ['ჩართულია საპენსიოში', employee?.pensionEnrolled ? 'დიახ' : 'არა'],
-    ['ვიზიტები სულ', String(sumVisits(report?.items ?? []))],
-    ['გამომუშავებული', lari(earned)],
-    ...(gross === null || fixed === null ? [] : [
-      ['ფიქსირებული', lari(fixed)],
-      ['დარიცხული სულ', lari(gross)],
-      ['ხელზე ასაღები', lari(payrollTaxes(gross, !!employee?.pensionEnrolled).net)],
-    ] as [string, string][]),
+    ...(total ? [
+      ['ვიზიტები სულ', String(total.visits)],
+      ...(total.fixed === null ? [] : [['ფიქსირებული', lari(total.fixed)]]),
+      ['გამომუშავებული', lari(total.earned)],
+      ...(total.bonus === null ? [] : [['ბონუსი', lari(total.bonus)]]),
+      ...(total.addition ? [['დამატება', lari(total.addition)]] : []),
+      ...(total.gross === null || total.net === null ? [] : [['დარიცხული სულ', lari(total.gross)], ['ხელზე ასაღები', lari(total.net)]]),
+    ] as [string, string][] : []),
   ];
 
   const chooseFile = async (file: File | undefined) => {
@@ -305,6 +304,7 @@ export function SpecialistReport() {
 
   return (
     <div>
+      <button type="button" className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:underline" onClick={back}><ArrowLeft size={16} /> რეპორტების სია</button>
       <PageHeader title={t('reports')} actions={
         <>
           <Button variant="secondary" onClick={() => fileInput.current?.click()} disabled={!canBuild || !employee}><Upload size={16} /> {t('upload_excel')}</Button>
@@ -317,11 +317,10 @@ export function SpecialistReport() {
         {!isSpecialist && (
           <Select value={selectedPn} onChange={e => setSelectedPn(e.target.value)}>
             <option value="">{t('select_specialist')}</option>
-            {employees.filter(e => e.role === 'specialist').map(e => <option key={e.id} value={e.personalNumber}>{e.fullName}</option>)}
+            {employees.filter(e => e.role === 'specialist' || e.personalNumber === selectedPn).map(e => <option key={e.id} value={e.personalNumber}>{e.fullName}</option>)}
           </Select>
         )}
-        {!report && targetPn && canEditReport && <Button onClick={createNew}><Plus size={16} /> {t('new_report')}</Button>}
-        {report && <Badge tone={report.state === 'finalized' ? 'green' : report.state === 'in_correction' ? 'amber' : 'blue'}>{t(report.state)}</Badge>}
+        {report && <Badge tone={REPORT_TONE[report.state]}>{t(report.state)}</Badge>}
       </Card>
 
       {report ? (
