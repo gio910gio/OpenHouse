@@ -10,16 +10,16 @@ import { findRef, norm, sameName, text, type ExcelError } from './excelText';
 const SHEET = 'შესავსები';
 const COL = {
   program: 'პროგრამა', funder: 'დამფინასებელი', status: 'სტატუსი სპეციალისტის',
-  pn: 'პ/ნ', name: 'სახელი, გვარი', visits: 'ვიზიტის რაოდენობა', price: 'ანაზღაურება ვიზიტის',
+  pn: 'პ/ნ', name: 'სახელი, გვარი', visits: 'ვიზიტის რაოდენობა', price: 'ანაზღაურება ვიზიტის', time: 'ვიზიტის დრო',
 } as const;
 type ColKey = keyof typeof COL;
 const KEYS = Object.keys(COL) as ColKey[];
 
-export interface ReportExcelRow { childPn: string; tariff: Tariff; visits: number }
+export interface ReportExcelRow { childPn: string; tariff: Tariff; visitTime: string | null; visits: number }
 export interface ReportExcelResult { rows: ReportExcelRow[]; errors: ExcelError[]; notes: string[] }
 export interface ReportExcelContext {
   monthName: string; specialist: string; tariffs: Tariff[];
-  children: Child[]; programs: RefItem[]; funders: RefItem[]; statuses: RefItem[];
+  children: Child[]; programs: RefItem[]; funders: RefItem[]; statuses: RefItem[]; visitTimes: RefItem[];
 }
 
 export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): ReportExcelResult {
@@ -40,7 +40,7 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
   if (head < 0) return fail('ცხრილის სათაური ვერ მოიძებნა („პროგრამა“, „პ/ნ“)');
   const index = {} as Record<ColKey, number>;
   for (const k of KEYS) index[k] = cells[head].findIndex(c => norm(c) === norm(COL[k]));
-  const missing = KEYS.filter(k => k !== 'price' && index[k] < 0);
+  const missing = KEYS.filter(k => k !== 'price' && k !== 'time' && index[k] < 0);
   if (missing.length) return fail(`სვეტი არ არის: ${missing.map(k => COL[k]).join(', ')}`);
 
   const top = (label: string) => {
@@ -70,6 +70,8 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
   const rows: ReportExcelRow[] = [];
   const seen = new Map<string, number>();
   let tariff: Tariff | undefined;
+  /** დრო ფაილიდან მხოლოდ მაშინ იკითხება, როცა ტარიფში არ წერია; მთელ ჯგუფზე ერთია */
+  let groupTime: string | null = null;
   let groupStarted = false;
   let empty = 0;
 
@@ -83,6 +85,7 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
     if (group.length) {
       groupStarted = true;
       tariff = undefined;
+      groupTime = null;
       if (group.length < 3) {
         for (const k of ['program', 'funder', 'status'] as const) if (!group.includes(k)) bad(k, 'ცარიელია');
       } else {
@@ -117,6 +120,7 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
     if (!visitsOk) bad('visits', 'უნდა იყოს მთელი რიცხვი 1-დან 999-მდე');
     if (!child || !tariff || !visitsOk) return;
 
+    groupTime ??= findRef(ctx.visitTimes, cell('time'))?.code ?? null;
     const key = `${tariff.id}|${child.personalNumber}`;
     const first = seen.get(key);
     if (first) { bad('pn', `მეორდება: იგივე ბავშვი ამ პროგრამაში უკვე არის მე-${first} სტრიქონში`); return; }
@@ -125,7 +129,7 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
     if (filePrice && Number(filePrice) !== Number(tariff.price)) {
       notes.push(`სტრიქონი ${row}, ${child.fullName}: ფაილში ფასია ${filePrice} ₾, ბაზის ტარიფი — ${Number(tariff.price).toFixed(2)} ₾. ჩაიწერება ბაზის ტარიფი`);
     }
-    rows.push({ childPn: child.personalNumber, tariff, visits });
+    rows.push({ childPn: child.personalNumber, tariff, visitTime: tariff.visitTime || groupTime, visits });
   });
 
   if (empty) notes.push(`${empty} სტრიქონში ვიზიტი არ წერია, არ გადმოვა`);

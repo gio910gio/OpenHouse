@@ -15,8 +15,8 @@ import { findPlanLine, tariffsForMonth } from '../lib/comparison';
 import { money, payrollTaxes } from '../lib/pay';
 import { parseReportExcel, type ReportExcelResult } from '../lib/reportExcel';
 
-type GroupHead = Pick<ReportItem, 'programCode' | 'funderCode' | 'statusCode'>;
-const groupKey = (i: GroupHead) => [i.programCode, i.funderCode, i.statusCode].join('|');
+type GroupHead = Pick<ReportItem, 'programCode' | 'funderCode' | 'statusCode' | 'visitTime'>;
+const groupKey = (i: GroupHead) => [i.programCode, i.funderCode, i.statusCode, i.visitTime ?? ''].join('|');
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
 
@@ -114,11 +114,7 @@ export function SpecialistReport() {
     if (report?.items.length && !confirm('ამ თვის ჩაწერილი სტრიქონები წინა თვის სტრიქონებით ჩანაცვლდება. გავაგრძელოთ?')) return;
     const id = report?.id ?? uid();
     const items = prev.items.map(i => {
-      const tariff = monthTariffs.find(x => x.programCode === i.programCode && x.funderCode === i.funderCode && x.statusCode === i.statusCode);
-      return {
-        ...i, id: uid(), reportId: id, correctionMode: false, overridePrice: false,
-        tariffId: tariff?.id ?? null, price: tariff?.price ?? 0, visitTime: tariff?.visitTime ?? null,
-      };
+      return { ...i, id: uid(), reportId: id, correctionMode: false, ...withTariff(i) };
     });
     setReport({ id, year, month, employeePn: targetPn, state: report?.state ?? 'draft', items });
     const missing = items.filter(i => !i.tariffId).length;
@@ -146,14 +142,31 @@ export function SpecialistReport() {
       visitTime: x.visitTime ?? null, price: x.price, overridePrice: false,
     };
   }
+  /** ტარიფი პროგრამაზე, დამფინანსებელსა და სტატუსზეა; თუ ტარიფში დრო წერია, ისიც უნდა დაემთხვეს. */
+  function tariffOf(h: GroupHead) {
+    return tariffsForMonth(tariffs, year, month).find(x => x.personalNumber === targetPn
+      && x.programCode === h.programCode && x.funderCode === h.funderCode && x.statusCode === h.statusCode);
+  }
   /** არჩეული პროგრამა თავისი ტარიფით; ტარიფი თუ არ არის, ფასი 0-ია და რეპორტი ვერ გაიგზავნება. */
   function withTariff(h: GroupHead) {
-    const tariff = tariffsForMonth(tariffs, year, month).find(x => x.personalNumber === targetPn && groupKey(x) === groupKey(h));
-    return tariff ? fromTariff(tariff) : {
-      programCode: h.programCode, funderCode: h.funderCode, statusCode: h.statusCode, tariffId: null, visitTime: null, price: 0, overridePrice: false,
+    const tariff = tariffOf(h);
+    if (tariff && (!tariff.visitTime || !h.visitTime || tariff.visitTime === h.visitTime)) {
+      return { ...fromTariff(tariff), visitTime: h.visitTime ?? tariff.visitTime ?? null };
+    }
+    return {
+      programCode: h.programCode, funderCode: h.funderCode, statusCode: h.statusCode, visitTime: h.visitTime ?? null,
+      tariffId: null, price: 0, overridePrice: false,
     };
   }
-  const headLabel = (h: GroupHead) => [programName(h.programCode), funderName(h.funderCode), statusName(h.statusCode)].join(' · ');
+  const check: HeadCheck = h => {
+    const tariff = tariffOf(h);
+    const found = withTariff(h);
+    return {
+      price: found.tariffId ? found.price : null, tariffTime: tariff?.visitTime ?? null,
+      note: found.tariffId ? '' : tariff ? `ტარიფი ${visitTimeName(tariff.visitTime ?? '')}-ზეა, სხვა დროზე ტარიფი არ არის.` : 'ამაზე ტარიფი ჯერ არ არის.',
+    };
+  };
+  const headLabel = (h: GroupHead) => [programName(h.programCode), funderName(h.funderCode), statusName(h.statusCode), visitTimeName(h.visitTime ?? '')].filter(Boolean).join(' · ');
   const setItems = (change: (items: ReportItem[]) => ReportItem[]) => setReport(r => r && { ...r, items: change(r.items) });
   const updateRow = (id: string, patch: Partial<ReportItem>) => setItems(items => items.map(i => i.id === id ? { ...i, ...patch } : i));
 
@@ -194,6 +207,8 @@ export function SpecialistReport() {
     const items = report?.items ?? [];
     if (!items.length && !correcting) return 'რეპორტი ცარიელია';
     const noTariff = items.find(i => !i.tariffId && rowEditable(i));
+    const noTime = canBuild && items.find(i => !i.visitTime);
+    if (noTime) return `მიუთითეთ ვიზიტის დრო: ${headLabel(noTime)}`;
     if (noTariff) return `ტარიფი არ არის: ${headLabel(noTariff)}. შეინახეთ და სთხოვეთ დირექტორს, დაამატოს`;
     if (items.some(i => !children.some(c => c.personalNumber === i.childPn))) return 'ყველა სტრიქონში მიუთითეთ ბავშვი';
     const noVisits = items.find(i => !Number.isInteger(i.visits) || i.visits < 1);
@@ -207,7 +222,7 @@ export function SpecialistReport() {
   /** უარის მიზეზი; ეძებს ბაზაში შენახული სტრიქონით, რადგან ეკრანზე ბავშვი ან პროგრამა შეიძლება უკვე შეცვლილია. */
   const reasonFor = (item: ReportItem) => {
     const saved = existing?.items.find(x => x.id === item.id);
-    const found = saved && returned.find(d => d.childPn === saved.childPn && groupKey(d) === groupKey(saved) && d.visitTime === (saved.visitTime ?? null));
+    const found = saved && returned.find(d => d.childPn === saved.childPn && groupKey(d) === groupKey(saved));
     if (!found) return '';
     return [rejectionReasons.find(r => r.code === found.reasonCode)?.name, found.resolutionNote].filter(Boolean).join('. ');
   };
@@ -278,7 +293,7 @@ export function SpecialistReport() {
     if (fileInput.current) fileInput.current.value = '';
     if (!file || !employee) return;
     const result = await parseReportExcel(file, {
-      monthName: MONTHS_FULL[month - 1], specialist: employee.fullName, tariffs: monthTariffs, children, programs, funders, statuses,
+      monthName: MONTHS_FULL[month - 1], specialist: employee.fullName, tariffs: monthTariffs, children, programs, funders, statuses, visitTimes,
     });
     setUpload({ ...result, fileName: file.name });
   };
@@ -287,7 +302,7 @@ export function SpecialistReport() {
     const id = report?.id ?? uid();
     setReport({
       id, year, month, employeePn: targetPn, state: report?.state ?? 'draft',
-      items: upload.rows.map(r => newItem({ ...fromTariff(r.tariff), reportId: id, childPn: r.childPn, visits: r.visits })),
+      items: upload.rows.map(r => newItem({ ...fromTariff(r.tariff), visitTime: r.visitTime, reportId: id, childPn: r.childPn, visits: r.visits })),
     });
     setUpload(null);
     notify('ok', 'გადმოვიდა. შეამოწმეთ და გაგზავნეთ');
@@ -341,13 +356,14 @@ export function SpecialistReport() {
                   <Fragment key={groupIndex}>
                     {changing === group.key ? (
                       <tr className="bg-teal-50" data-group><td colSpan={9} className="border-b border-teal-100 px-4 py-3">
-                        <GroupPicker initial={group.head} taken={groupKeys.filter(k => k !== group.key)} priceOf={h => { const x = withTariff(h); return x.tariffId ? x.price : null; }}
-                          button="შეცვლა" onPick={h => changeGroup(group.key, h)} onCancel={() => setChanging(null)} {...{ programs, funders, statuses }} />
+                        <GroupPicker initial={group.head} taken={groupKeys.filter(k => k !== group.key)} check={check}
+                          button="შეცვლა" onPick={h => changeGroup(group.key, h)} onCancel={() => setChanging(null)} {...{ programs, funders, statuses, visitTimes }} />
                       </td></tr>
                     ) : (
                       <tr className="bg-teal-50 font-medium text-teal-950" data-group>
                         <td colSpan={4} className="border-b border-teal-100 px-4 py-2">
                           {headLabel(group.head)}
+                          {!group.head.visitTime && canBuild && <span className="ml-2"><Badge tone="amber">დრო არ არის მითითებული</Badge></span>}
                           {!hasTariff && canBuild && <span className="ml-2"><Badge tone="amber">ტარიფი არ არის</Badge></span>}
                         </td>
                         <Td>{sumVisits(group.items)}</Td><Td>{''}</Td><Td>{''}</Td><Td className="whitespace-nowrap">{lari(sumMoney(group.items))}</Td>
@@ -389,7 +405,7 @@ export function SpecialistReport() {
                               {correcting && canEditReport && (
                                 <Select value={item.tariffId ?? ''} aria-label="ჩანაწერის პროგრამა" className="max-w-full" onChange={e => {
                                   const tariff = monthTariffs.find(x => x.id === e.target.value);
-                                  if (tariff) updateRow(item.id, fromTariff(tariff));
+                                  if (tariff) updateRow(item.id, { ...fromTariff(tariff), visitTime: tariff.visitTime ?? item.visitTime });
                                 }}>
                                   {!monthTariffs.some(x => x.id === item.tariffId) && <option value={item.tariffId ?? ''}>აირჩიეთ პროგრამა</option>}
                                   {monthTariffs.map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}
@@ -415,7 +431,7 @@ export function SpecialistReport() {
           </Table>
           {canBuild && (
             <div className="p-4">
-              <GroupPicker taken={groupKeys} priceOf={h => { const x = withTariff(h); return x.tariffId ? x.price : null; }} button="პროგრამის დამატება" onPick={addGroup} {...{ programs, funders, statuses }} />
+              <GroupPicker taken={groupKeys} check={check} button="პროგრამის დამატება" onPick={addGroup} {...{ programs, funders, statuses, visitTimes }} />
             </div>
           )}
           </fieldset>
@@ -478,43 +494,54 @@ export function SpecialistReport() {
   );
 }
 
-/** პროგრამა, დამფინანსებელი და სტატუსი ცნობარებიდან, როგორც Excel-ის ფორმაში. */
-function GroupPicker({ programs, funders, statuses, taken, priceOf, button, initial, onPick, onCancel }: {
-  programs: RefItem[]; funders: RefItem[]; statuses: RefItem[]; taken: string[];
-  /** null — ამ თანამშრომელს ამაზე ტარიფი არ აქვს */
-  priceOf: (head: GroupHead) => number | null;
+/** price null — ამ თანამშრომელს ასეთ კომბინაციაზე ტარიფი არ აქვს, მიზეზი note-შია. */
+type HeadCheck = (head: GroupHead) => { price: number | null; tariffTime: string | null; note: string };
+
+/** პროგრამა, დამფინანსებელი, სტატუსი და ვიზიტის დრო ცნობარებიდან. ერთი კომბინაცია რეპორტში ერთხელ იწერება. */
+function GroupPicker({ programs, funders, statuses, visitTimes, taken, check, button, initial, onPick, onCancel }: {
+  programs: RefItem[]; funders: RefItem[]; statuses: RefItem[]; visitTimes: RefItem[]; taken: string[]; check: HeadCheck;
   button: string; initial?: GroupHead; onPick: (head: GroupHead) => void; onCancel?: () => void;
 }) {
-  const blank: GroupHead = { programCode: '', funderCode: '', statusCode: '' };
+  const blank: GroupHead = { programCode: '', funderCode: '', statusCode: '', visitTime: null };
   const [head, setHead] = useState<GroupHead>(initial ?? blank);
   const [problem, setProblem] = useState('');
-  const ready = !!(head.programCode && head.funderCode && head.statusCode);
-  const price = ready ? priceOf(head) : null;
+  const ready = !!(head.programCode && head.funderCode && head.statusCode && head.visitTime);
+  const twice = ready && taken.includes(groupKey(head));
+  const result = ready ? check(head) : null;
+  const change = (key: keyof GroupHead, value: string) => {
+    const next = { ...head, [key]: key === 'visitTime' ? value || null : value };
+    // ტარიფში დრო თუ წერია, თვითონ ივსება
+    if (key !== 'visitTime' && !next.visitTime && next.programCode && next.funderCode && next.statusCode) next.visitTime = check(next).tariffTime;
+    setHead(next); setProblem('');
+  };
   const pick = () => {
-    if (!ready) { setProblem('აირჩიეთ პროგრამა, დამფინანსებელი და სტატუსი'); return; }
-    if (taken.includes(groupKey(head))) { setProblem('ეს პროგრამა რეპორტში უკვე არის'); return; }
-    onPick({ programCode: head.programCode, funderCode: head.funderCode, statusCode: head.statusCode });
+    if (!ready) { setProblem('აირჩიეთ პროგრამა, დამფინანსებელი, სტატუსი და ვიზიტის დრო'); return; }
+    if (twice) return;
+    onPick({ programCode: head.programCode, funderCode: head.funderCode, statusCode: head.statusCode, visitTime: head.visitTime });
     setHead(blank); setProblem('');
   };
   const fields: [keyof GroupHead, string, RefItem[]][] = [
     ['programCode', 'პროგრამა', programs], ['funderCode', 'დამფინანსებელი', funders], ['statusCode', 'სპეციალისტის სტატუსი', statuses],
+    ['visitTime', 'ვიზიტის დრო', visitTimes],
   ];
   return (
     <div>
       <div className="flex flex-wrap items-end gap-3">
         {fields.map(([key, label, list]) => (
-          <div key={key} className="w-full sm:w-56"><Field label={label}>
-            <Select value={head[key]} aria-label={label} className="w-full" onChange={e => { setHead({ ...head, [key]: e.target.value }); setProblem(''); }}>
+          <div key={key} className={`w-full ${key === 'visitTime' ? 'sm:w-36' : 'sm:w-52'}`}><Field label={label}>
+            <Select value={head[key] ?? ''} aria-label={label} className="w-full" onChange={e => change(key, e.target.value)}>
               <option value="">აირჩიეთ</option>
               {list.filter(x => x.state === 'active' || x.code === head[key]).map(x => <option key={x.code} value={x.code}>{x.name}</option>)}
             </Select>
           </Field></div>
         ))}
-        <Button onClick={pick}>{!initial && <Plus size={16} />} {button}</Button>
+        <Button onClick={pick} disabled={twice}>{!initial && <Plus size={16} />} {button}</Button>
         {onCancel && <Button variant="secondary" onClick={onCancel}>არა</Button>}
       </div>
-      {problem ? <p role="alert" className="mt-2 text-sm text-red-600">{problem}</p>
-        : ready && <p className={`mt-2 text-sm ${price === null ? 'text-amber-700' : 'text-slate-600'}`}>{price === null ? 'ამაზე ტარიფი ჯერ არ არის. ჩაწერა და შენახვა შეიძლება, გაგზავნა — ტარიფის დამატების შემდეგ.' : `ვიზიტის ფასი: ${Number(price).toFixed(2)} ₾`}</p>}
+      {problem || twice ? <p role="alert" className="mt-2 text-sm text-red-600">{problem || 'ეს კომბინაცია უკვე დამატებულია. ბავშვი იქ ჩაამატეთ.'}</p>
+        : result && (result.price === null
+          ? <p className="mt-2 text-sm text-amber-700">{result.note} ჩაწერა და შენახვა შეიძლება, გაგზავნა — ტარიფის დამატების შემდეგ.</p>
+          : <p className="mt-2 text-sm text-slate-600">ვიზიტის ფასი: {Number(result.price).toFixed(2)} ₾</p>)}
     </div>
   );
 }
