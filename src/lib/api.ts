@@ -258,6 +258,7 @@ function mapReportItem(r: Record<string, unknown>): ReportItem {
     overridePrice: !!r.override_price,
     correctionMode: !!r.correction_mode,
     payer: (r.payer as Payer | undefined) ?? 'open_house',
+    excessReason: (r.excess_reason as string | undefined) ?? '',
   };
 }
 
@@ -297,6 +298,17 @@ export async function getColleagueVisits(year: number, month: number): Promise<C
     childPn: r.child_pn as string,
     programCode: r.program_code as string,
     visits: Number(r.visits ?? 0),
+  }));
+}
+
+export type SentVisits = { childPn: string; funderCode: string; visitTime: string | null; visits: number };
+
+/** ბავშვებზე სხვა სპეციალისტების უკვე გაგზავნილი ვიზიტები, სახელების გარეშე. */
+export async function getSentVisits(year: number, month: number, exceptPn: string): Promise<SentVisits[]> {
+  const { data, error } = await supabase.rpc('sent_visits', { p_year: year, p_month: month, p_employee_pn: exceptPn });
+  if (error) throw error;
+  return ((data ?? []) as Record<string, unknown>[]).map(r => ({
+    childPn: r.child_pn as string, funderCode: r.funder_code as string, visitTime: (r.visit_time as string | null) ?? null, visits: Number(r.visits),
   }));
 }
 
@@ -467,6 +479,7 @@ export async function saveReport(r: Report, correcting = false): Promise<Report>
       price: item.price,
       override_price: item.overridePrice,
       correction_mode: item.correctionMode,
+      excess_reason: item.excessReason,
     }));
 
   // ერთ ტრანზაქციაში ინახება; ტარიფის ფასს ბაზა ადგენს

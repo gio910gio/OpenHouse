@@ -11,7 +11,7 @@ import { AddChild } from '../ui/AddChild';
 import { Field, Modal, ToastBar, useToast } from '../ui/shared';
 import { errorText } from '../lib/common';
 import { usePlan } from '../lib/usePlan';
-import { findPlanLine, findTariff, tariffsForMonth } from '../lib/comparison';
+import { comparisonKey, findPlanLine, findTariff, tariffsForMonth } from '../lib/comparison';
 import { money } from '../lib/pay';
 import { useReportMoney } from '../lib/useReportMoney';
 import { parseReportExcel, type ReportExcelResult } from '../lib/reportExcel';
@@ -49,6 +49,16 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
       .catch(() => { if (alive) setColleagueVisits([]); });
     return () => { alive = false; };
   }, [isSpecialist, year, month, reports]);
+
+  /** სხვების გაგზავნილი; null — ჯერ არ ვიცით, ნულად არ უნდა ჩანდეს */
+  const [sent, setSent] = useState<api.SentVisits[] | null>(null);
+  useEffect(() => {
+    setSent(null);
+    if (!targetPn) return;
+    let alive = true;
+    api.getSentVisits(year, month, targetPn).then(rows => { if (alive) setSent(rows); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [year, month, targetPn, reports]);
 
   const existing = reports.find(r => r.year === year && r.month === month && r.employeePn === targetPn);
   const [report, setReport] = useState<Report | null>(existing ?? null);
@@ -106,7 +116,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   }
 
   const back = () => {
-    const content = (items: ReportItem[]) => items.map(i => [groupKey(i), i.childPn, i.visits, i.tariffId ? '' : i.price].join()).sort().join(';');
+    const content = (items: ReportItem[]) => items.map(i => [groupKey(i), i.childPn, i.visits, i.tariffId ? '' : i.price, i.excessReason].join()).sort().join(';');
     const saved = existing ? linked(existing) : null;
     if (canEditReport && report && content(report.items) !== content(saved?.items ?? []) && !confirm('შეუნახავი ცვლილება დაიკარგება. დავბრუნდეთ სიაში?')) return;
     onBack();
@@ -123,7 +133,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
     if (report?.items.length && !confirm('ამ თვის ჩაწერილი სტრიქონები წინა თვის სტრიქონებით ჩანაცვლდება. გავაგრძელოთ?')) return;
     const id = report?.id ?? uid();
     const items = prev.items.map(i => {
-      return { ...i, id: uid(), reportId: id, correctionMode: false, payer: 'open_house' as const, ...withTariff(i) };
+      return { ...i, id: uid(), reportId: id, correctionMode: false, payer: 'open_house' as const, excessReason: '', ...withTariff(i) };
     });
     setReport({ id, year, month, employeePn: targetPn, state: report?.state ?? 'draft', items });
     const missing = items.filter(i => !i.tariffId).length;
@@ -143,7 +153,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   ].filter(Boolean).join(' · ');
   const newItem = (base: Partial<ReportItem>): ReportItem => ({
     id: uid(), reportId: report?.id ?? '', childPn: '', tariffId: null, programCode: '', funderCode: '', statusCode: '',
-    visitTime: null, visits: 0, price: 0, overridePrice: false, correctionMode: false, payer: 'open_house', ...base,
+    visitTime: null, visits: 0, price: 0, overridePrice: false, correctionMode: false, payer: 'open_house', excessReason: '', ...base,
   });
   function fromTariff(x: Tariff) {
     return {
@@ -234,7 +244,8 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
     if (!report) return;
     const stop = state === 'submitted' ? problem() : null;
     if (stop) { notify('err', stop); return; }
-    const r = { ...report, state };
+    // მეტობა თუ აღარ არის, მისი მიზეზიც აღარ ინახება
+    const r = { ...report, state, items: report.items.map(i => i.excessReason && sent && planStatus === 'ready' && !excessOf(i) ? { ...i, excessReason: '' } : i) };
     setSaving(true);
     try {
       const saved = await api.saveReport(r, correcting);
@@ -248,15 +259,31 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
     }
   };
 
-  const { lines: planLines } = usePlan(year, month);
+  const { lines: planLines, status: planStatus } = usePlan(year, month);
   const reportChildren = new Set((report?.items ?? []).map(i => i.childPn).filter(Boolean));
-  const planFor = (item: ReportItem) => {
-    const line = item.childPn ? findPlanLine(planLines, item) : undefined;
-    if (!line) return null;
-    const mine = (report?.items ?? []).filter(i => findPlanLine(planLines, i)?.id === line.id).reduce((sum, i) => sum + Number(i.visits || 0), 0);
-    return { planned: line.visits, over: mine > line.visits };
+  /** ბავშვის წარდგენილი, სხვების გაგზავნილი და რამდენი რჩება ამ სტრიქონს. ერთ წარდგენილს ამ რეპორტის სხვა პროგრამებიც ხარჯავს. */
+  const limitFor = (item: Pick<ReportItem, 'childPn' | 'funderCode' | 'visitTime'> & { id?: string }) => {
+    const key = comparisonKey(planLines, item);
+    const same = (x: Pick<ReportItem, 'childPn' | 'funderCode' | 'visitTime'>) => x.childPn === item.childPn && comparisonKey(planLines, x) === key;
+    const planned = planStatus === 'ready' ? findPlanLine(planLines, item)?.visits ?? null : null;
+    const others = sent && planStatus === 'ready' ? sent.filter(same).reduce((sum, x) => sum + x.visits, 0) : null;
+    const mine = (report?.items ?? []).filter(x => x.id !== item.id && same(x)).reduce((sum, x) => sum + Number(x.visits || 0), 0);
+    return { planned, others, mine, left: planned === null || others === null ? null : Math.max(0, planned - others - mine) };
   };
-  const otherReports = reports.filter(r => r.year === year && r.month === month && r.employeePn !== targetPn);
+  const excessOf = (item: ReportItem) => {
+    const { left } = limitFor(item);
+    return left === null ? 0 : Math.max(0, Number(item.visits || 0) - left);
+  };
+  const limitText = (head: GroupHead, childPn: string) => {
+    const x = limitFor({ childPn, funderCode: head.funderCode, visitTime: head.visitTime });
+    return [
+      planStatus !== 'ready' ? '' : x.planned === null ? 'წარდგენილი ჯერ არ არის' : `წარდგენილი: ${x.planned}`,
+      x.others === null ? '' : `სხვებმა გაგზავნეს: ${x.others}`,
+      x.mine ? `თქვენს სხვა პროგრამაში: ${x.mine}` : '',
+      x.left === null ? '' : `დარჩენილია: ${x.left}`,
+    ].filter(Boolean).join(' · ');
+  };
+  const otherReports = reports.filter(r => r.year === year && r.month === month && r.employeePn !== targetPn && r.state !== 'draft');
   const otherReportRows: api.ColleagueVisit[] = isSpecialist ? colleagueVisits : otherReports.flatMap(r =>
     r.items
       .filter(i => reportChildren.has(i.childPn))
@@ -340,7 +367,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
           <datalist id="report-children">{children.map(c => <option key={c.id} value={c.personalNumber}>{c.fullName}</option>)}</datalist>
           <Table>
             <thead><tr>
-              <Th>№</Th><Th>პ/ნ</Th><Th>სახელი, გვარი</Th><Th>ვიზიტის დრო</Th><Th>ვიზიტები</Th><Th>წარდგენილი</Th><Th>ფასი</Th><Th>ხელფასი</Th>{canEditReport && <Th>{' '}</Th>}
+              <Th>№</Th><Th>პ/ნ</Th><Th>სახელი, გვარი</Th><Th>ვიზიტის დრო</Th><Th>ვიზიტები</Th><Th>წარდგენილი</Th><Th>სხვების გაგზავნილი</Th><Th>დარჩენილი</Th><Th>ფასი</Th><Th>ხელფასი</Th>{canEditReport && <Th>{' '}</Th>}
             </tr></thead>
             <tbody>
               {groups.map((group, groupIndex) => {
@@ -351,7 +378,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
                 return (
                   <Fragment key={groupIndex}>
                     {changing === group.key ? (
-                      <tr className="bg-teal-50" data-group><td colSpan={9} className="border-b border-teal-100 px-4 py-3">
+                      <tr className="bg-teal-50" data-group><td colSpan={11} className="border-b border-teal-100 px-4 py-3">
                         <GroupPicker initial={group.head} taken={correcting ? [] : groupKeys.filter(k => k !== group.key)} tariffs={monthTariffs} tariffLabel={tariffLabel} tariffPrice={tariffPrice}
                           button="შეცვლა" onPick={h => changeGroup(group.key, h)} onCancel={() => setChanging(null)} {...{ programs, funders, statuses, visitTimes }} />
                       </td></tr>
@@ -364,13 +391,14 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
                             ? <Badge tone="red">ტარიფი არ დამტკიცდა: {request.note}</Badge>
                             : <Badge tone="amber">{request?.state === 'pending' && report.state !== 'draft' ? 'ახალი ტარიფი, ელოდება დირექტორს' : 'ახალი ტარიფი, დირექტორი დაადასტურებს'}</Badge>}</span>}
                         </td>
-                        <Td>{sumVisits(group.items)}</Td><Td>{''}</Td><Td>{''}</Td><Td className="whitespace-nowrap">{lari(sumMoney(group.items))}</Td>
+                        <Td>{sumVisits(group.items)}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td className="whitespace-nowrap">{lari(sumMoney(group.items))}</Td>
                         {canEditReport && <Td className="whitespace-nowrap">{canChange && <button type="button" aria-label="პროგრამის შეცვლა" title="პროგრამის შეცვლა" onClick={() => setChanging(group.key)} className="p-1 text-teal-700"><Pencil size={16} /></button>}
                           {canBuild && <button type="button" aria-label="პროგრამის წაშლა" title="პროგრამის წაშლა" onClick={() => removeGroup(group.key, group.items.length)} className="p-1 text-red-600"><Trash2 size={16} /></button>}</Td>}
                       </tr>
                     )}
                     {group.items.map(item => {
-                      const plan = planFor(item);
+                      const limit = limitFor(item);
+                      const excess = excessOf(item);
                       rowNumber += 1;
                       return (
                         <Fragment key={item.id}>
@@ -389,13 +417,25 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
                           <Td>{rowEditable(item)
                             ? <Input type="number" min={1} max={999} aria-label="ვიზიტების რაოდენობა" value={item.visits || ''} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" />
                             : item.visits}</Td>
-                          <Td className={plan?.over ? 'font-medium text-red-600' : 'text-slate-600'}>{plan ? `${plan.planned}${plan.over ? ' — მეტია' : ''}` : '—'}</Td>
+                          <Td>{limit.planned ?? '—'}</Td>
+                          <Td>{limit.others ?? '—'}</Td>
+                          <Td className={excess ? 'font-semibold text-red-600' : 'font-semibold text-teal-700'}>{limit.left ?? '—'}</Td>
                           <Td className="whitespace-nowrap">{lari(Number(item.price || 0))}</Td>
                           <Td className="whitespace-nowrap font-medium">{lari(Number(item.visits || 0) * Number(item.price || 0))}</Td>
                           {canEditReport && <Td>{rowEditable(item) && <button type="button" aria-label="სტრიქონის წაშლა" title="წაშლა" onClick={() => removeRow(item)} className="p-1 text-red-600"><Trash2 size={16} /></button>}</Td>}
                         </tr>
+                        {excess > 0 && (
+                          <tr className="bg-amber-50" data-excess><td colSpan={11} className="border-b border-amber-200 px-4 py-2">
+                            <div className="flex flex-wrap items-center gap-3 text-sm text-amber-900">
+                              <span>დარჩენილზე {excess}-ით მეტია.</span>
+                              {rowEditable(item)
+                                ? <Input value={item.excessReason} maxLength={500} aria-label="მეტობის მიზეზი" placeholder="მიზეზი (არ არის სავალდებულო)" className="w-full sm:w-96" onChange={e => updateRow(item.id, { excessReason: e.target.value })} />
+                                : item.excessReason && <span>მიზეზი: {item.excessReason}</span>}
+                            </div>
+                          </td></tr>
+                        )}
                         {item.correctionMode && (
-                          <tr className="bg-amber-50"><td colSpan={9} className="border-b border-amber-200 px-4 pb-3">
+                          <tr className="bg-amber-50"><td colSpan={11} className="border-b border-amber-200 px-4 pb-3">
                             <div className="flex flex-wrap items-center gap-3 text-sm text-amber-900">
                               <span>დაბრუნდა გასასწორებლად{reasonFor(item) && `: ${reasonFor(item)}`}</span>
                               {correcting && canEditReport && !canChange && (
@@ -414,9 +454,9 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
                       );
                     })}
                     {canBuild && changing !== group.key && (
-                      <tr><td colSpan={9} className="border-b border-slate-200 px-4 py-1.5">
+                      <tr><td colSpan={11} className="border-b border-slate-200 px-4 py-1.5">
                         {addingTo === group.key
-                          ? <AddChild inline label="დამატება" taken={new Set(group.items.map(i => i.childPn))} onAdd={c => addChild(group.head, c)} />
+                          ? <AddChild inline label="დამატება" taken={new Set(group.items.map(i => i.childPn))} hint={pn => limitText(group.head, pn)} onAdd={c => addChild(group.head, c)} />
                           : <button type="button" className="inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:underline" onClick={() => setAddingTo(group.key)}><Plus size={14} /> ბავშვის დამატება</button>}
                       </td></tr>
                     )}

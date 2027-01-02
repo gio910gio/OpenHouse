@@ -5,10 +5,12 @@ import { Button, Input } from './primitives';
 import { Field } from './shared';
 
 /** ბავშვის მოძებნა სახელით ან პირადი ნომრით; Enter ირჩევს პირველს, მეორე Enter ამატებს. */
-export function AddChild({ taken, onAdd, label = 'სიაში ჩამატება', inline = false }: {
+export function AddChild({ taken, onAdd, label = 'სიაში ჩამატება', inline = false, hint }: {
   taken: Set<string>; onAdd: (item: { childPn: string; name: string; visits: number }) => void; label?: string;
   /** ცხრილის შიგნით მცურავი სია იჭრება, ამიტომ ველის ქვემოთ იშლება */
   inline?: boolean;
+  /** რა უნდა ჩანდეს არჩეულ ბავშვთან */
+  hint?: (childPn: string) => string;
 }) {
   const children = useStore(s => s.children);
   const [query, setQuery] = useState('');
@@ -58,6 +60,7 @@ export function AddChild({ taken, onAdd, label = 'სიაში ჩამა�
         </Field>
         <Button className={inline ? 'sm:mt-6' : ''} onClick={add}><Plus size={16} /> {label}</Button>
       </div>
+      {picked && hint && <p data-hint className="mt-2 text-sm font-medium text-slate-700">{hint(picked.pn)}</p>}
       {problem && <p role="alert" className="mt-2 text-sm text-red-600">{problem}</p>}
     </div>
   );

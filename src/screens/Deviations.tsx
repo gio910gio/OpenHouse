@@ -122,6 +122,9 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
     if (r.reported < r.planned) return <Badge tone="blue">ნაკლებია {r.planned - r.reported}-ით</Badge>;
     return <Badge tone="green">ემთხვევა</Badge>;
   };
+  /** სპეციალისტის ჩაწერილი მიზეზი, რატომ არის მეტი. */
+  const excessReason = (d: Deviation) => d.kind === 'price_differs' ? '' : reports.find(r => r.year === d.year && r.month === d.month && r.employeePn === d.employeePn)?.items
+    .find(i => i.childPn === d.childPn && i.programCode === d.programCode && i.funderCode === d.funderCode && i.statusCode === d.statusCode && (i.visitTime ?? null) === d.visitTime)?.excessReason ?? '';
   /** კონკრეტული სპეციალისტის ჩანაწერი ერთი წინადადებით. */
   const detail = (d: Deviation) => d.kind === 'price_differs'
     ? `ფასი ${d.reportPrice.toFixed(2)} ₾, ტარიფი ${d.tariffPrice.toFixed(2)} ₾`
@@ -177,6 +180,7 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
                           <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-1.5 first:pt-0 last:pb-0">
                             <div className="min-w-44 flex-1">
                               <div>{names.employee(d.employeePn)} — {detail(d)}</div>
+                              {excessReason(d) && <div className="text-xs text-slate-700">სპეციალისტის მიზეზი: {excessReason(d)}</div>}
                               {d.state !== 'pending' && (
                                 <div className="text-xs text-slate-500">
                                   {[names.reason(d.reasonCode), d.resolutionNote].filter(Boolean).join('. ')}
@@ -213,6 +217,7 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
             <div>
               <div className="font-medium">{names.child(decision.item.childPn)} · {names.employee(decision.item.employeePn)}</div>
               <div className="text-slate-600">{KIND_LABEL[decision.item.kind]}: {detail(decision.item)}{decision.item.kind === 'visits_gt_plan' && `; წარდგენილია ${decision.item.planVisits}, სულ ჩატარდა ${decision.item.reportVisits}`}</div>
+              {excessReason(decision.item) && <div className="text-slate-600">სპეციალისტის მიზეზი: {excessReason(decision.item)}</div>}
             </div>
             <p className="rounded-md bg-slate-50 p-3 text-slate-700">
               {decision.item.kind === 'price_differs'

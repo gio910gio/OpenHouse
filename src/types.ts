@@ -150,6 +150,8 @@ export interface ReportItem {
   overridePrice: boolean;
   correctionMode: boolean;
   payer: Payer;
+  /** რატომ არის წარდგენილზე მეტი; სურვილისამებრ */
+  excessReason: string;
 }
 
 export interface Report {
