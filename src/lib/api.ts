@@ -259,6 +259,7 @@ function mapReportItem(r: Record<string, unknown>): ReportItem {
     correctionMode: !!r.correction_mode,
     payer: (r.payer as Payer | undefined) ?? 'open_house',
     excessReason: (r.excess_reason as string | undefined) ?? '',
+    names: (r.names as ReportItem['names'] | undefined) ?? {},
   };
 }
 
@@ -417,6 +418,8 @@ export async function cancelPresentation(id: string): Promise<void> {
 export interface MonthStatus {
   closed: boolean; closedAt: string | null; closedBy: string | null; kind: 'manual' | 'auto' | null; comment: string | null;
   pending: number; inCorrection: number; tariffsPending: number; tariffsRejected: number; reports: number; missing: string[]; presentations: number; openPresentations: number;
+  /** დირექტორმა ითხოვა დახურული თვის გახსნა */
+  reopenBy?: string | null; reopenAt?: string | null; reopenReason?: string | null;
 }
 
 export async function getMonthStatus(year: number, month: number): Promise<MonthStatus> {
@@ -432,6 +435,16 @@ export async function closeMonth(year: number, month: number, comment: string): 
 
 export async function reopenMonth(year: number, month: number): Promise<void> {
   const { error } = await supabase.rpc('reopen_month', { p_year: year, p_month: month });
+  if (error) throw error;
+}
+
+export async function requestReopen(year: number, month: number, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('request_reopen', { p_year: year, p_month: month, p_reason: reason });
+  if (error) throw error;
+}
+
+export async function rejectReopen(year: number, month: number, comment: string): Promise<void> {
+  const { error } = await supabase.rpc('reject_reopen', { p_year: year, p_month: month, p_comment: comment });
   if (error) throw error;
 }
 

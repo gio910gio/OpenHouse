@@ -17,8 +17,8 @@ import { useReportMoney } from '../lib/useReportMoney';
 import { parseReportExcel, type ReportExcelResult } from '../lib/reportExcel';
 
 /** price მხოლოდ ახალ, დაუმტკიცებელ ტარიფზე იკითხება; დანარჩენი ფასები ტარიფიდან მოდის */
-type GroupHead = Pick<ReportItem, 'programCode' | 'funderCode' | 'statusCode' | 'visitTime' | 'price'>;
-const groupKey = (i: Omit<GroupHead, 'price'>) => [i.programCode, i.funderCode, i.statusCode, i.visitTime ?? ''].join('|');
+type GroupHead = Pick<ReportItem, 'programCode' | 'funderCode' | 'statusCode' | 'visitTime' | 'price'> & { names?: ReportItem['names'] };
+const groupKey = (i: Omit<GroupHead, 'price' | 'names'>) => [i.programCode, i.funderCode, i.statusCode, i.visitTime ?? ''].join('|');
 
 export const REPORT_TONE = { draft: 'slate', submitted: 'blue', in_correction: 'amber', finalized: 'green' } as const;
 
@@ -133,7 +133,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
     if (report?.items.length && !confirm('ამ თვის ჩაწერილი სტრიქონები წინა თვის სტრიქონებით ჩანაცვლდება. გავაგრძელოთ?')) return;
     const id = report?.id ?? uid();
     const items = prev.items.map(i => {
-      return { ...i, id: uid(), reportId: id, correctionMode: false, payer: 'open_house' as const, excessReason: '', ...withTariff(i) };
+      return { ...i, id: uid(), reportId: id, correctionMode: false, payer: 'open_house' as const, excessReason: '', names: {}, ...withTariff(i) };
     });
     setReport({ id, year, month, employeePn: targetPn, state: report?.state ?? 'draft', items });
     const missing = items.filter(i => !i.tariffId).length;
@@ -153,7 +153,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   ].filter(Boolean).join(' · ');
   const newItem = (base: Partial<ReportItem>): ReportItem => ({
     id: uid(), reportId: report?.id ?? '', childPn: '', tariffId: null, programCode: '', funderCode: '', statusCode: '',
-    visitTime: null, visits: 0, price: 0, overridePrice: false, correctionMode: false, payer: 'open_house', excessReason: '', ...base,
+    visitTime: null, visits: 0, price: 0, overridePrice: false, correctionMode: false, payer: 'open_house', excessReason: '', names: {}, ...base,
   });
   function fromTariff(x: Tariff) {
     return {
@@ -171,7 +171,8 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
     };
   }
   const tariffPrice = (h: GroupHead) => { const x = withTariff(h); return x.tariffId ? x.price : null; };
-  const headLabel = (h: GroupHead) => [programName(h.programCode), funderName(h.funderCode), statusName(h.statusCode), visitTimeName(h.visitTime ?? '')].filter(Boolean).join(' · ');
+  // გაგზავნილში სახელები ისეა, როგორც გაგზავნისას იყო
+  const headLabel = (h: GroupHead) => [h.names?.program ?? programName(h.programCode), h.names?.funder ?? funderName(h.funderCode), h.names?.status ?? statusName(h.statusCode), h.names?.time ?? visitTimeName(h.visitTime ?? '')].filter(Boolean).join(' · ');
   const setItems = (change: (items: ReportItem[]) => ReportItem[]) => setReport(r => r && { ...r, items: change(r.items) });
   const updateRow = (id: string, patch: Partial<ReportItem>) => setItems(items => items.map(i => i.id === id ? { ...i, ...patch } : i));
 
@@ -189,7 +190,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   const groupKeys = groups.map(g => g.key);
   const addGroup = (head: GroupHead) => { setEmptyHeads(list => [...list, head]); setAddingTo(groupKey(head)); };
   const changeGroup = (key: string, head: GroupHead) => {
-    setItems(items => items.map(i => groupKey(i) === key ? { ...i, ...withTariff(head) } : i));
+    setItems(items => items.map(i => groupKey(i) === key ? { ...i, names: {}, ...withTariff(head) } : i));
     setEmptyHeads(list => list.map(h => groupKey(h) === key ? head : h));
     setAddingTo(current => current === key ? groupKey(head) : current);
     setChanging(null);
@@ -412,8 +413,8 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
                               <option value="">{t('dash_placeholder')}</option>
                               {children.map(c => <option key={c.id} value={c.personalNumber}>{c.fullName}</option>)}
                             </Select>
-                          ) : childName(item.childPn)}</Td>
-                          <Td className="whitespace-nowrap">{visitTimeName(item.visitTime ?? '') || '—'}</Td>
+                          ) : item.names.child ?? childName(item.childPn)}</Td>
+                          <Td className="whitespace-nowrap">{(item.names.time ?? visitTimeName(item.visitTime ?? '')) || '—'}</Td>
                           <Td>{rowEditable(item)
                             ? <Input type="number" min={1} max={999} aria-label="ვიზიტების რაოდენობა" value={item.visits || ''} onChange={e => updateRow(item.id, { visits: +e.target.value })} className="w-20" />
                             : item.visits}</Td>
@@ -441,7 +442,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
                               {correcting && canEditReport && !canChange && (
                                 <Select value={item.tariffId ?? ''} aria-label="ჩანაწერის პროგრამა" className="max-w-full" onChange={e => {
                                   const tariff = monthTariffs.find(x => x.id === e.target.value);
-                                  if (tariff) updateRow(item.id, { ...fromTariff(tariff), visitTime: tariff.visitTime ?? item.visitTime });
+                                  if (tariff) updateRow(item.id, { names: {}, ...fromTariff(tariff), visitTime: tariff.visitTime ?? item.visitTime });
                                 }}>
                                   {!monthTariffs.some(x => x.id === item.tariffId) && <option value={item.tariffId ?? ''}>აირჩიეთ პროგრამა</option>}
                                   {monthTariffs.map(x => <option key={x.id} value={x.id}>{tariffLabel(x)}</option>)}

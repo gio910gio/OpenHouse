@@ -152,6 +152,8 @@ export interface ReportItem {
   payer: Payer;
   /** რატომ არის წარდგენილზე მეტი; სურვილისამებრ */
   excessReason: string;
+  /** გაგზავნისას დაფიქსირებული სახელები; მონახაზში ცარიელია */
+  names: Partial<Record<'employee' | 'child' | 'program' | 'funder' | 'status' | 'time', string>>;
 }
 
 export interface Report {

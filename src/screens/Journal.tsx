@@ -44,16 +44,23 @@ export function Journal() {
   const kids = new Map(children.map(c => [c.personalNumber, c.fullName]));
   const person = (pn: string) => people.get(pn) ?? pn;
   const kid = (pn: string) => kids.get(pn) ?? pn;
+  const isAdmin = previewRole === 'admin';
   const clients = new Set(funders.filter(f => f.name.trim() === 'კლიენტი').map(f => f.code));
   const needle = search.trim().toLowerCase();
   const rows = sent
     .filter(r => (!year || r.year === year) && (!month || r.month === month) && (!employeePn || r.employeePn === employeePn))
     .sort((a, b) => b.year - a.year || b.month - a.month || person(a.employeePn).localeCompare(person(b.employeePn), 'ka'))
     .flatMap(report => report.items
-      .filter(i => (!payer || i.payer === payer) && (!funder || i.funderCode === funder) && (!needle || i.childPn.includes(needle) || kid(i.childPn).toLowerCase().includes(needle)))
-      .map(item => ({ report, item, program: nameIn(programs, item.programCode), child: kid(item.childPn) }))
+      .filter(i => (!payer || i.payer === payer) && (!funder || i.funderCode === funder) && (!needle || i.childPn.includes(needle) || (i.names.child ?? kid(i.childPn)).toLowerCase().includes(needle)))
+      .map(item => ({
+        report, item,
+        // სახელები ისეა, როგორც გაგზავნისას იყო; ცნობარის შეცვლა ძველ ჩანაწერს არ ცვლის
+        employee: item.names.employee ?? person(report.employeePn), child: item.names.child ?? kid(item.childPn),
+        program: item.names.program ?? nameIn(programs, item.programCode), funder: item.names.funder ?? nameIn(funders, item.funderCode),
+        status: item.names.status ?? nameIn(statuses, item.statusCode), time: item.names.time ?? (item.visitTime ? nameIn(visitTimes, item.visitTime) : ''),
+      }))
       .sort((a, b) => a.program.localeCompare(b.program, 'ka') || a.child.localeCompare(b.child, 'ka')));
-  const changeable = ({ report, item }: (typeof rows)[number]) => canChange && !!closed && !closed.has(`${report.year}-${report.month}`) && clients.has(item.funderCode);
+  const changeable = ({ report, item }: (typeof rows)[number]) => canChange && !!closed && (isAdmin || !closed.has(`${report.year}-${report.month}`)) && clients.has(item.funderCode);
   const free = rows.filter(changeable);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = rows.slice(page * PAGE, (page + 1) * PAGE);
@@ -120,8 +127,8 @@ export function Journal() {
                     <Td className="whitespace-nowrap">{open
                       ? <Select value={i.payer} aria-label="ჩანაწერის ორგანიზაცია" className="!px-1.5 !py-1 text-xs" disabled={busy} onChange={e => void change([i.id], e.target.value as Payer)}>{PAYERS.map(p => <option key={p} value={p}>{PAYER_NAME[p]}</option>)}</Select>
                       : PAYER_NAME[i.payer]}</Td>
-                    <Td className="font-medium">{person(r.employeePn)}</Td><Td>{row.program}</Td><Td>{nameIn(funders, i.funderCode)}</Td><Td>{nameIn(statuses, i.statusCode)}</Td>
-                    <Td className="tabular-nums">{i.childPn}</Td><Td>{row.child}</Td><Td className="whitespace-nowrap">{i.visitTime ? nameIn(visitTimes, i.visitTime) : '—'}</Td>
+                    <Td className="font-medium">{row.employee}</Td><Td>{row.program}</Td><Td>{row.funder}</Td><Td>{row.status}</Td>
+                    <Td className="tabular-nums">{i.childPn}</Td><Td>{row.child}</Td><Td className="whitespace-nowrap">{row.time || '—'}</Td>
                     <Td>{i.visits}</Td><Td>{i.price.toFixed(2)}</Td><Td className="font-medium">{money(i.visits * i.price).toFixed(2)}</Td>
                   </tr>
                 );
@@ -142,7 +149,7 @@ export function Journal() {
           <Button variant="secondary" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>შემდეგი</Button>
         </div>
       )}
-      <p className="mt-2 text-xs text-slate-500">მონახაზი აქ არ ჩანს.{canChange && ' ორგანიზაცია იცვლება მხოლოდ ღია თვეში და მხოლოდ იქ, სადაც დამფინანსებელი „კლიენტია“.'}</p>
+      <p className="mt-2 text-xs text-slate-500">მონახაზი აქ არ ჩანს.{canChange && ` ორგანიზაცია იცვლება ${isAdmin ? '' : 'მხოლოდ ღია თვეში და '}მხოლოდ იქ, სადაც დამფინანსებელი „კლიენტია“.`}</p>
       <ToastBar toast={toast} />
     </div>
   );

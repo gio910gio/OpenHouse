@@ -25,6 +25,7 @@ function Line({ kind, text, action, onAction }: { kind: 'ok' | 'stop' | 'warn'; 
 export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void }) {
   const t = useT();
   const employees = useStore(s => s.employees);
+  const isAdmin = useStore(s => s.previewRole) === 'admin';
   const { toast, notify } = useToast();
   const now = new Date();
   // ჩვეულებრივ წინა თვე იხურება
@@ -33,7 +34,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
   const [month, setMonth] = useState(previous.getMonth() + 1);
   const [status, setStatus] = useState<api.MonthStatus | null>(null);
   const [error, setError] = useState('');
-  const [ask, setAsk] = useState<'close' | 'open' | null>(null);
+  const [ask, setAsk] = useState<'close' | 'open' | 'request' | 'reject' | null>(null);
   const [comment, setComment] = useState('');
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,12 +58,19 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
   const blockers = status ? status.pending + status.inCorrection + status.tariffsPending + status.tariffsRejected : 0;
   const autoDay = new Date(year, month, 21);
 
+  const nameOf = (pn: string | null) => employees.find(e => e.personalNumber === pn)?.fullName ?? pn ?? '';
+  const start = (what: NonNullable<typeof ask>) => { setProblem(''); setComment(''); setAsk(what); };
+
   const confirm = async () => {
     setBusy(true);
     setProblem('');
     try {
-      if (ask === 'close') await api.closeMonth(year, month, comment.trim()); else await api.reopenMonth(year, month);
-      notify('ok', ask === 'close' ? `${label} დაიხურა` : `${label} გაიხსნა`);
+      if (ask === 'request' && !comment.trim()) throw new Error('დაწერეთ, რატომ უნდა გაიხსნას');
+      if (ask === 'close') await api.closeMonth(year, month, comment.trim());
+      else if (ask === 'request') await api.requestReopen(year, month, comment.trim());
+      else if (ask === 'reject') await api.rejectReopen(year, month, comment.trim());
+      else await api.reopenMonth(year, month);
+      notify('ok', { close: `${label} დაიხურა`, open: `${label} გაიხსნა`, request: 'მოთხოვნა ადმინს გაეგზავნა', reject: 'უარი ჩაიწერა' }[ask ?? 'open']);
       setAsk(null);
       setComment('');
       reload();
@@ -72,7 +80,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
 
   return (
     <div>
-      <PageHeader title={t('month_closing')} subtitle="დახურულ თვეში წარდგენილი, რეპორტები და აცდენები აღარ იცვლება." />
+      <PageHeader title={t('month_closing')} subtitle="დახურულ თვეში წარდგენილი, რეპორტები და აცდენები აღარ იცვლება. გახსნას დირექტორი ითხოვს, ხსნის ადმინი." />
       <Card className="max-w-3xl p-5">
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-4">
           <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
@@ -82,9 +90,19 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
           : !status ? <Empty text="იტვირთება..." />
           : status.closed ? (
             <div className="space-y-4 pt-4 text-sm">
-              <p>{label} დახურულია: {formatDateTime(status.closedAt)}, {status.kind === 'auto' ? 'ავტომატურად' : employees.find(e => e.personalNumber === status.closedBy)?.fullName ?? status.closedBy}.</p>
+              <p>{label} დახურულია: {formatDateTime(status.closedAt)}, {status.kind === 'auto' ? 'ავტომატურად' : nameOf(status.closedBy)}.</p>
               {status.comment && <p className="text-slate-600">კომენტარი: {status.comment}</p>}
-              <Button variant="secondary" onClick={() => { setProblem(''); setAsk('open'); }}><Unlock size={16} /> თვის გახსნა</Button>
+              {status.reopenBy && (
+                <p className="rounded-md bg-amber-50 p-3 text-amber-900">
+                  {nameOf(status.reopenBy)} ითხოვს გახსნას ({formatDateTime(status.reopenAt ?? null)}): {status.reopenReason}{!isAdmin && '. ელოდება ადმინის თანხმობას.'}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {isAdmin ? <>
+                  <Button variant="secondary" onClick={() => start('open')}><Unlock size={16} /> {status.reopenBy ? 'თანხმობა და გახსნა' : 'თვის გახსნა'}</Button>
+                  {status.reopenBy && <Button variant="secondary" className="!text-red-700" onClick={() => start('reject')}>უარი</Button>}
+                </> : !status.reopenBy && <Button variant="secondary" onClick={() => start('request')}><Unlock size={16} /> გახსნის მოთხოვნა</Button>}
+              </div>
             </div>
           ) : (
             <>
@@ -100,7 +118,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
                 {status.openPresentations > 0 && <Line kind="warn" text={`დაუსრულებელი წარდგენილი: ${status.openPresentations}`} action="წარდგენილი" onAction={() => onNavigate('plans')} />}
               </ul>
               <div className="space-y-3 border-t border-slate-200 pt-4">
-                <Button disabled={blockers > 0 || future} onClick={() => { setProblem(''); setAsk('close'); }}><Lock size={16} /> თვის დახურვა</Button>
+                <Button disabled={blockers > 0 || future} onClick={() => start('close')}><Lock size={16} /> თვის დახურვა</Button>
                 <p className="text-sm text-slate-500">
                   {future ? 'მომავალი თვე ვერ დაიხურება.'
                     : blockers > 0 ? 'წითელი პუნქტები ჯერ უნდა მოგვარდეს.'
@@ -114,7 +132,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
       </Card>
 
       {ask && status && (
-        <Modal title={`${ask === 'close' ? 'თვის დახურვა' : 'თვის გახსნა'} — ${label}`} onClose={() => setAsk(null)}>
+        <Modal title={`${{ close: 'თვის დახურვა', open: 'თვის გახსნა', request: 'გახსნის მოთხოვნა', reject: 'გახსნაზე უარი' }[ask]} — ${label}`} onClose={() => setAsk(null)}>
           <div className="space-y-4 text-sm">
             {ask === 'close' ? (
               <>
@@ -130,11 +148,15 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
                 )}
                 <Field label="კომენტარი (არ არის სავალდებულო)"><Input value={comment} aria-label="კომენტარი" maxLength={500} className="w-full" onChange={e => setComment(e.target.value)} /></Field>
               </>
+            ) : ask === 'request' ? (
+              <Field label="რატომ უნდა გაიხსნას"><Input value={comment} aria-label="მიზეზი" maxLength={500} className="w-full" onChange={e => setComment(e.target.value)} /></Field>
+            ) : ask === 'reject' ? (
+              <Field label="კომენტარი (არ არის სავალდებულო)"><Input value={comment} aria-label="კომენტარი" maxLength={500} className="w-full" onChange={e => setComment(e.target.value)} /></Field>
             ) : <p>ნამდვილად გავხსნათ {label}? წარდგენილი, რეპორტები და აცდენები ისევ შეიცვლება. შენახული ხელფასი გაუქმდება და ხელახლა დახურვისას თავიდან დაითვლება.</p>}
             {problem && <div role="alert" className="text-red-600">{problem}</div>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" disabled={busy} onClick={() => setAsk(null)}>არა</Button>
-              <Button disabled={busy} onClick={() => void confirm()}>{ask === 'close' ? 'დიახ, დავხუროთ' : 'დიახ, გავხსნათ'}</Button>
+              <Button disabled={busy} onClick={() => void confirm()}>{{ close: 'დიახ, დავხუროთ', open: 'დიახ, გავხსნათ', request: 'გაგზავნა', reject: 'უარი' }[ask]}</Button>
             </div>
           </div>
         </Modal>
@@ -172,7 +194,7 @@ export function MonthCloseHistory() {
               {rows.map(r => (
                 <tr key={r.id}>
                   <Td className="whitespace-nowrap font-medium">{MONTHS_FULL[Number(r.details.month) - 1]} {String(r.details.year)}</Td>
-                  <Td><Badge tone={r.action === 'month_close' ? 'violet' : 'blue'}>{r.action === 'month_close' ? 'დაიხურა' : 'გაიხსნა'}</Badge></Td>
+                  <Td><Badge tone={r.action === 'month_close' ? 'violet' : 'blue'}>{{ month_close: 'დაიხურა', month_reopen_request: 'გახსნის მოთხოვნა', month_reopen_reject: 'გახსნაზე უარი' }[r.action] ?? 'გაიხსნა'}</Badge></Td>
                   <Td className="whitespace-nowrap">{formatDateTime(r.createdAt)}</Td>
                   <Td>{r.details.kind === 'auto' ? 'ავტომატურად' : employees.find(e => e.personalNumber === r.actorPn)?.fullName ?? r.actorPn}</Td>
                   <Td className="whitespace-nowrap">{payrollTotal(r.details.payroll)}</Td>
