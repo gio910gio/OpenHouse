@@ -25,8 +25,10 @@ export function useReportMoney(version: unknown) {
     const employee = employees.find(e => e.personalNumber === r.employeePn);
     const nothing = { visits, earned, fixed: null, bonus: null, addition: 0, gross: null, net: null };
     if (!inputs || !employee) return nothing;
-    const saved = inputs.saved.find(x => x.year === r.year && x.month === r.month && x.employeePn === r.employeePn);
-    if (saved) return { visits, earned: saved.earned, fixed: saved.fixed, bonus: saved.bonus, addition: saved.addition, gross: saved.gross, net: saved.net };
+    // ორი ორგანიზაციიდან ორი ჩანაწერია
+    const saved = inputs.saved.filter(x => x.year === r.year && x.month === r.month && x.employeePn === r.employeePn);
+    const sum = (key: 'earned' | 'fixed' | 'bonus' | 'addition' | 'gross' | 'net') => money(saved.reduce((all, x) => all + x[key], 0));
+    if (saved.length) return { visits, earned: sum('earned'), fixed: sum('fixed'), bonus: sum('bonus'), addition: sum('addition'), gross: sum('gross'), net: sum('net') };
 
     const mine = (x: { employeeId: string; year: number; month: number }) => x.employeeId === employee.id && x.year === r.year && x.month === r.month;
     const bonus = previewRole === 'specialist' && !inputs.closed.has(`${r.year}-${r.month}`) ? null
@@ -40,7 +42,10 @@ export function useReportMoney(version: unknown) {
     const fixed = employee.leaveDate && employee.leaveDate < first ? 0 : version?.amount ?? 0;
     const addition = money(inputs.additions.filter(mine).reduce((sum, a) => sum + a.amount, 0));
     const gross = money(fixed + earned + (bonus ?? 0) + addition);
-    return { visits, earned, fixed, bonus, addition, gross, net: payrollTaxes(gross, !!employee.pensionEnrolled).net };
+    // გადასახადი თითო ორგანიზაციაში ცალკე ითვლება
+    const other = money(r.items.filter(i => i.payer === 'kiladze').reduce((all, i) => all + Number(i.visits || 0) * Number(i.price || 0), 0));
+    const net = (amount: number) => payrollTaxes(amount, !!employee.pensionEnrolled).net;
+    return { visits, earned, fixed, bonus, addition, gross, net: money(net(money(gross - other)) + net(other)) };
   };
   return { moneyOf, ready: !!inputs, error };
 }

@@ -80,7 +80,7 @@ export const ACTION_LABEL: Record<string, string> = {
   presentation_submitted: 'გადაგზავნა', presentation_pending: 'ჩასწორების გაგზავნა', presentation_approved: 'ჩასწორებაზე თანხმობა',
   presentation_rejected: 'ჩასწორებაზე უარი', presentation_cancelled: 'გაუქმება', month_close: 'თვის დახურვა', month_reopen: 'თვის გახსნა',
   bonus_add: 'დამატება', bonus_cancel: 'გაუქმება',
-  report_draft: 'რეპორტის შენახვა', report_submitted: 'რეპორტის გაგზავნა',
+  report_payer: 'ორგანიზაციის შეცვლა', report_draft: 'რეპორტის შენახვა', report_submitted: 'რეპორტის გაგზავნა',
   deviation_approved: 'დადასტურება', deviation_rejected: 'უარი',
 };
 

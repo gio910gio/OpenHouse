@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, TariffRequest, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem, PayrollAddition, PayrollRow } from '../types';
+import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, TariffRequest, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem, Payer, PayrollAddition, PayrollRow } from '../types';
 
 // ---------- auth ----------
 
@@ -257,6 +257,7 @@ function mapReportItem(r: Record<string, unknown>): ReportItem {
     price: Number(r.price ?? 0),
     overridePrice: !!r.override_price,
     correctionMode: !!r.correction_mode,
+    payer: (r.payer as Payer | undefined) ?? 'open_house',
   };
 }
 
@@ -320,6 +321,13 @@ export async function getPlanLines(year: number, month: number): Promise<PlanLin
   const rows = await fetchAll((a, b) => supabase.from('manager_plans').select('*')
     .eq('year', year).eq('month', month).order('id').range(a, b));
   return rows.map(mapPlanLine);
+}
+
+/** დახურული თვეები: „წელი-თვე“. */
+export async function getClosedMonths(): Promise<Set<string>> {
+  const { data, error } = await supabase.from('month_closings').select('year, month').eq('closed', true);
+  if (error) throw error;
+  return new Set((data ?? []).map(c => `${c.year}-${c.month}`));
 }
 
 export async function isMonthClosed(year: number, month: number): Promise<boolean> {
@@ -430,6 +438,13 @@ export async function getReports(): Promise<Report[]> {
   }
 
   return reportRows.map(row => mapReport(row, itemsByReportId.get(row.id as string) ?? []));
+}
+
+/** ორგანიზაციის შეცვლა ჟურნალში. აბრუნებს შეცვლილი ჩანაწერების რაოდენობას. */
+export async function setReportPayer(itemIds: string[], payer: Payer): Promise<number> {
+  const { data, error } = await supabase.rpc('set_report_payer', { p_ids: itemIds, p_payer: payer });
+  if (error) throw error;
+  return Number(data);
 }
 
 /** correcting: დაბრუნებული რეპორტის გასწორება — ერთადერთი შეცდომითი სტრიქონი შეიძლება წაიშალოს. */
@@ -1096,7 +1111,7 @@ export async function getPayrollInputs(): Promise<PayrollInputs> {
 // ---------- payroll ----------
 
 const mapPayrollRow = (r: Record<string, unknown>): PayrollRow => ({
-  employeePn: r.employee_pn as string, pensionEnrolled: !!r.pension_enrolled, visits: Number(r.visits),
+  employeePn: r.employee_pn as string, payer: (r.payer as Payer | undefined) ?? 'open_house', pensionEnrolled: !!r.pension_enrolled, visits: Number(r.visits),
   fixed: Number(r.fixed), earned: Number(r.earned), bonus: Number(r.bonus), addition: Number(r.addition),
   gross: Number(r.gross), pension: Number(r.pension), incomeTax: Number(r.income_tax), net: Number(r.net),
 });
@@ -1117,7 +1132,7 @@ export async function getPayrollMonth(year: number, month: number): Promise<Payr
 /** დახურული თვეების შენახული ხელფასი. */
 export async function getPayrollHistory(employeePn: string): Promise<(PayrollRow & { year: number; month: number })[]> {
   const [{ data, error }, { data: closings, error: closingsError }] = await Promise.all([
-    supabase.from('payroll_entries').select('*').eq('employee_pn', employeePn).order('year', { ascending: false }).order('month', { ascending: false }),
+    supabase.from('payroll_entries').select('*').eq('employee_pn', employeePn).order('year', { ascending: false }).order('month', { ascending: false }).order('payer', { ascending: false }),
     supabase.from('month_closings').select('year, month').eq('closed', true),
   ]);
   if (error ?? closingsError) throw error ?? closingsError;

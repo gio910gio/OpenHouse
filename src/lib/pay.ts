@@ -1,6 +1,10 @@
-import type { BonusOrder } from '../types';
+import type { BonusOrder, Payer } from '../types';
 
 export const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** ორგანიზაცია, რომელიც ხელფასს იხდის */
+export const PAYER_NAME: Record<Payer, string> = { open_house: 'ღია სახლი', kiladze: 'ნინო კილაძე' };
+export const PAYERS: Payer[] = ['open_house', 'kiladze'];
 
 const PENSION = 0.02;
 const INCOME_TAX = 0.2;

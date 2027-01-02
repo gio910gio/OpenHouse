@@ -149,6 +149,7 @@ export interface ReportItem {
   price: number;
   overridePrice: boolean;
   correctionMode: boolean;
+  payer: Payer;
 }
 
 export interface Report {
@@ -213,9 +214,13 @@ export interface AppNotification {
   createdAt: string;
 }
 
-/** ერთი თანამშრომლის თვის ხელფასი. დახურულ თვეში შენახულია, ღიაში — წინასწარი. */
+/** ვინ უხდის სპეციალისტს: ღია სახლი (ავტომატურად) ან ნინო კილაძე („კლიენტის“ ვიზიტებზე). */
+export type Payer = 'open_house' | 'kiladze';
+
+/** ერთი თანამშრომლის თვის ხელფასი ერთი ორგანიზაციიდან. დახურულ თვეში შენახულია, ღიაში — წინასწარი. */
 export interface PayrollRow {
   employeePn: string;
+  payer: Payer;
   pensionEnrolled: boolean;
   visits: number;
   fixed: number;

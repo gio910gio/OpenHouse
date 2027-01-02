@@ -9,11 +9,13 @@ import { MONTHS_FULL } from '../ui/DatePicker';
 import type { PayrollAddition, PayrollRow } from '../types';
 import * as api from '../lib/api';
 import { errorText } from '../lib/common';
-import { money } from '../lib/pay';
+import { money, PAYER_NAME, PAYERS } from '../lib/pay';
 
 const HEAD = ['ვიზიტები', 'ფიქსირებული', 'გამომუშავება', 'ბონუსი', 'დამატება', 'დარიცხული', 'საპენსიო', 'საშემოსავლო', 'ხელზე ასაღები'];
 
-function Amounts({ row, strong = false }: { row: Omit<PayrollRow, 'employeePn' | 'pensionEnrolled'>; strong?: boolean }) {
+type Sums = Omit<PayrollRow, 'employeePn' | 'payer' | 'pensionEnrolled'>;
+
+function Amounts({ row, strong = false }: { row: Sums; strong?: boolean }) {
   const cell = (n: number, className = '') => <Td className={`whitespace-nowrap ${strong ? 'font-semibold' : className}`}>{n.toFixed(2)}</Td>;
   return <><Td className={strong ? 'font-semibold' : ''}>{row.visits}</Td>{cell(row.fixed)}{cell(row.earned)}{cell(row.bonus)}{cell(row.addition)}{cell(row.gross, 'font-medium')}{cell(row.pension, 'text-slate-500')}{cell(row.incomeTax, 'text-slate-500')}{cell(row.net, 'font-semibold')}</>;
 }
@@ -49,11 +51,14 @@ export function Payroll() {
   const nameByPn = (pn: string) => employees.find(e => e.personalNumber === pn)?.fullName ?? pn;
   const nameById = (id: string) => employees.find(e => e.id === id)?.fullName ?? '—';
   const rows = [...(data?.rows ?? [])].sort((a, b) => nameByPn(a.employeePn).localeCompare(nameByPn(b.employeePn), 'ka'));
-  const sum = (key: keyof Omit<PayrollRow, 'employeePn' | 'pensionEnrolled'>) => money(rows.reduce((total, r) => total + r[key], 0));
-  const total = {
-    visits: sum('visits'), fixed: sum('fixed'), earned: sum('earned'), bonus: sum('bonus'), addition: sum('addition'),
-    gross: sum('gross'), pension: sum('pension'), incomeTax: sum('incomeTax'), net: sum('net'),
+  const totalOf = (list: PayrollRow[]): Sums => {
+    const sum = (key: keyof Sums) => money(list.reduce((total, r) => total + r[key], 0));
+    return {
+      visits: sum('visits'), fixed: sum('fixed'), earned: sum('earned'), bonus: sum('bonus'), addition: sum('addition'),
+      gross: sum('gross'), pension: sum('pension'), incomeTax: sum('incomeTax'), net: sum('net'),
+    };
   };
+  const sheets = PAYERS.map(payer => ({ payer, rows: rows.filter(r => r.payer === payer) })).filter(x => x.rows.length);
   const run = async (action: () => Promise<void>, done: string) => {
     setBusy(true);
     try {
@@ -85,19 +90,21 @@ export function Payroll() {
       </Card>
       {waiting && <Card className="mb-4 border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{waiting}. ეს ვიზიტები ჯამში არ შედის.</Card>}
       {data?.changed && <Card className="mb-4 border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">დახურვის შემდეგ მონაცემები შეიცვალა და შენახულ ხელფასს აღარ ემთხვევა. თუ ცვლილება უნდა აისახოს, თვე გახსენით და თავიდან დახურეთ.</Card>}
-      <Card>
-        {error ? <div className="p-10 text-center text-sm text-red-700">{error}. <button className="underline" onClick={reload}>სცადეთ თავიდან</button></div>
-          : !data ? <Empty text="იტვირთება..." />
-          : rows.length === 0 ? <Empty text="ამ თვეში ხელფასი არავის ერიცხება" /> : (
-          <Table>
-            <thead><tr><Th>{t('name')}</Th>{HEAD.map(h => <Th key={h}>{h}</Th>)}</tr></thead>
-            <tbody>
-              {rows.map(r => <tr key={r.employeePn}><Td className="font-medium">{nameByPn(r.employeePn)}</Td><Amounts row={r} /></tr>)}
-              <tr className="bg-slate-50" data-total><Td className="font-semibold">სულ</Td><Amounts row={total} strong /></tr>
-            </tbody>
-          </Table>
-        )}
-      </Card>
+      {error ? <Card><div className="p-10 text-center text-sm text-red-700">{error}. <button className="underline" onClick={reload}>სცადეთ თავიდან</button></div></Card>
+        : !data ? <Card><Empty text="იტვირთება..." /></Card>
+        : rows.length === 0 ? <Card><Empty text="ამ თვეში ხელფასი არავის ერიცხება" /></Card>
+        : sheets.map(({ payer, rows: list }) => (
+          <Card key={payer} className="mb-4">
+            <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">ხელფასის უწყისი — {PAYER_NAME[payer]}</div>
+            <Table>
+              <thead><tr><Th>{t('name')}</Th>{HEAD.map(h => <Th key={h}>{h}</Th>)}</tr></thead>
+              <tbody data-payer={payer}>
+                {list.map(r => <tr key={r.employeePn}><Td className="font-medium">{nameByPn(r.employeePn)}</Td><Amounts row={r} /></tr>)}
+                <tr className="bg-slate-50" data-total><Td className="font-semibold">სულ</Td><Amounts row={totalOf(list)} strong /></tr>
+              </tbody>
+            </Table>
+          </Card>
+        ))}
       {additions.length > 0 && (
         <Card className="mt-4">
           <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">ხელით დამატებული</div>
@@ -169,11 +176,11 @@ export function PayrollHistory({ employeePn, employeeId }: { employeePn: string;
         : rows === null ? <Empty text="იტვირთება..." />
         : rows.length === 0 ? <Empty text="დახურული თვის ხელფასი ჯერ არ არის" /> : (
         <Table>
-          <thead><tr><Th>თვე</Th>{HEAD.map(h => <Th key={h}>{h}</Th>)}<Th>დამატების კომენტარი</Th></tr></thead>
+          <thead><tr><Th>თვე</Th><Th>ორგანიზაცია</Th>{HEAD.map(h => <Th key={h}>{h}</Th>)}<Th>დამატების კომენტარი</Th></tr></thead>
           <tbody>{rows.map(r => (
-            <tr key={`${r.year}-${r.month}`}>
-              <Td className="whitespace-nowrap font-medium">{MONTHS_FULL[r.month - 1]} {r.year}</Td><Amounts row={r} />
-              <Td className="text-xs text-slate-500">{additions.filter(a => a.year === r.year && a.month === r.month).map(a => `${a.comment}: ${a.amount.toFixed(2)}`).join('; ')}</Td>
+            <tr key={`${r.year}-${r.month}-${r.payer}`}>
+              <Td className="whitespace-nowrap font-medium">{MONTHS_FULL[r.month - 1]} {r.year}</Td><Td className="whitespace-nowrap">{PAYER_NAME[r.payer]}</Td><Amounts row={r} />
+              <Td className="text-xs text-slate-500">{r.payer === 'open_house' && additions.filter(a => a.year === r.year && a.month === r.month).map(a => `${a.comment}: ${a.amount.toFixed(2)}`).join('; ')}</Td>
             </tr>
           ))}</tbody>
         </Table>

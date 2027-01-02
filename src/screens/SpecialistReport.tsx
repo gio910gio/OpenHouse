@@ -123,7 +123,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
     if (report?.items.length && !confirm('ამ თვის ჩაწერილი სტრიქონები წინა თვის სტრიქონებით ჩანაცვლდება. გავაგრძელოთ?')) return;
     const id = report?.id ?? uid();
     const items = prev.items.map(i => {
-      return { ...i, id: uid(), reportId: id, correctionMode: false, ...withTariff(i) };
+      return { ...i, id: uid(), reportId: id, correctionMode: false, payer: 'open_house' as const, ...withTariff(i) };
     });
     setReport({ id, year, month, employeePn: targetPn, state: report?.state ?? 'draft', items });
     const missing = items.filter(i => !i.tariffId).length;
@@ -143,7 +143,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   ].filter(Boolean).join(' · ');
   const newItem = (base: Partial<ReportItem>): ReportItem => ({
     id: uid(), reportId: report?.id ?? '', childPn: '', tariffId: null, programCode: '', funderCode: '', statusCode: '',
-    visitTime: null, visits: 0, price: 0, overridePrice: false, correctionMode: false, ...base,
+    visitTime: null, visits: 0, price: 0, overridePrice: false, correctionMode: false, payer: 'open_house', ...base,
   });
   function fromTariff(x: Tariff) {
     return {
