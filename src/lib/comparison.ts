@@ -12,6 +12,10 @@ export function findPlanLine(lines: PlanLine[], item: Pick<ReportItem, 'childPn'
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
+/** ამ დამფინანსებელსა და დროზე თვის სია საერთოდ არსებობს? თუ არა, შესადარებელი არაფერია. */
+export const hasPlanList = (lines: PlanLine[], x: Pick<ReportItem, 'funderCode' | 'visitTime'>) =>
+  lines.some(l => l.funderCode === x.funderCode && (!x.visitTime || l.visitTime === x.visitTime));
+
 const tariffKey = (t: Tariff) => [t.personalNumber, t.programCode, t.funderCode, t.statusCode, t.visitTime ?? ''].join('|');
 
 /** კონკრეტულ თვეში მოქმედი ტარიფები: ტარიფი მოქმედებს იმ თვიდან, რომელშიც ხვდება valid_from. */
@@ -41,7 +45,7 @@ export interface ComparisonRow {
   programCodes: string[];
   funderCode: string;
   visitTime: string | null;
-  /** null — ბავშვი წარდგენილში არ არის. */
+  /** null — ამ დამფინანსებელსა და დროზე სია ჯერ არ არის; 0 — სია არის, ბავშვი მასში არ წერია. */
   planned: number | null;
   reported: number;
   bySpecialist: { employeePn: string; visits: number }[];
@@ -63,7 +67,7 @@ export function compareMonth(year: number, month: number, reports: Report[], lin
       const key = comparisonKey(lines, item);
       const row: ComparisonRow = rows.get(key) ?? {
         key, childPn: item.childPn, programCodes: [], funderCode: item.funderCode, visitTime: item.visitTime ?? null,
-        planned: null, reported: 0, bySpecialist: [],
+        planned: hasPlanList(lines, item) ? 0 : null, reported: 0, bySpecialist: [],
       };
       rows.set(key, row);
       row.reported += item.visits;

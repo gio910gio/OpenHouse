@@ -61,7 +61,7 @@ function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
   return <div className="p-10 text-center text-sm text-red-700">{text}. <button className="underline" onClick={onRetry}>სცადეთ თავიდან</button></div>;
 }
 
-type Show = 'pending' | 'returned' | 'diff' | 'all';
+type Show = 'pending' | 'returned' | 'diff' | 'noplan' | 'all';
 
 /** სპეციალისტს გასასწორებლად დაუბრუნდა; ფასზე უარი არ ბრუნდება. */
 const isReturned = (d: Deviation) => d.state === 'rejected' && d.kind !== 'price_differs';
@@ -89,20 +89,24 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
   useEffect(() => { useStore.setState({ openDiscrepancies: null }); }, []);
   useEffect(() => { api.getDeviations({ state: 'rejected' }).then(rows => setReturnedAll(rows.filter(isReturned))).catch(() => undefined); }, [list]);
 
+  /** მეტობას მხოლოდ დირექტორი ადასტურებს; დაბრუნება მენეჯერსაც შეუძლია */
+  const canApprove = previewRole === 'director' || previewRole === 'admin';
   const canDecide = plan.status === 'ready' && (!plan.closed || previewRole === 'admin');
   const pending = list.filter(d => d.state === 'pending').length;
   const returned = list.filter(isReturned).length;
   const otherMonths = [...new Set(returnedAll.filter(d => d.year !== year || d.month !== month).map(d => d.year * 100 + d.month))].sort();
-  const rows = compareMonth(year, month, reports, plan.lines)
+  const compared = compareMonth(year, month, reports, plan.lines);
+  const noPlan = compared.filter(r => r.planned === null).length;
+  const rows = compared
     .map(r => ({ ...r, deviations: list.filter(d => comparisonKey(plan.lines, d) === r.key) }))
     .map(r => ({ ...r, waiting: r.deviations.some(d => d.state === 'pending') }))
-    .filter(r => show === 'all' || (show === 'pending' ? r.waiting : show === 'returned' ? r.deviations.some(isReturned) : r.planned !== r.reported || r.deviations.length > 0))
+    .filter(r => show === 'all' || (show === 'pending' ? r.waiting : show === 'returned' ? r.deviations.some(isReturned) : show === 'noplan' ? r.planned === null : (r.planned !== null && r.planned !== r.reported) || r.deviations.length > 0))
     .sort((a, b) => Number(b.waiting) - Number(a.waiting) || names.child(a.childPn).localeCompare(names.child(b.childPn), 'ka') || a.key.localeCompare(b.key));
 
   const ask = (item: Deviation, approve: boolean) => { setDecision({ item, approve }); setReason(''); setComment(''); setProblem(''); };
   const confirm = async () => {
     if (!decision) return;
-    if (!decision.approve && !reason) { setProblem('აირჩიეთ უარის მიზეზი'); return; }
+    if (!decision.approve && !reason && !comment.trim()) { setProblem('აირჩიეთ მიზეზი ან დაწერეთ კომენტარი'); return; }
     setBusy(true);
     try {
       await api.resolveDeviation(decision.item, decision.approve, reason, comment.trim());
@@ -116,8 +120,11 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
     }
   };
 
+  /** ბავშვის ვიზიტების აცდენები; ფასისა ცალკე წყდება */
+  const excess = (r: { deviations: Deviation[] }) => r.deviations.filter(d => d.kind !== 'price_differs');
   const result = (r: ComparisonRow) => {
-    if (r.planned === null) return <Badge tone="amber">წარდგენილში არ არის</Badge>;
+    if (r.planned === null) return <Badge tone="slate">წარდგენილი ჯერ არ არის</Badge>;
+    if (r.planned === 0 && r.reported > 0) return <Badge tone="amber">წარდგენილში არ არის</Badge>;
     if (r.reported > r.planned) return <Badge tone="amber">მეტია {r.reported - r.planned}-ით</Badge>;
     if (r.reported < r.planned) return <Badge tone="blue">ნაკლებია {r.planned - r.reported}-ით</Badge>;
     return <Badge tone="green">ემთხვევა</Badge>;
@@ -135,13 +142,14 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
 
   return (
     <div>
-      <PageHeader title="აცდენები" subtitle="წარდგენილი დარდება გაგზავნილ რეპორტებს. უარისას ჩანაწერი სპეციალისტს გასასწორებლად უბრუნდება." />
+      <PageHeader title="აცდენები" subtitle="წარდგენილი დარდება გაგზავნილ რეპორტებს. მეტობას დირექტორი ადასტურებს; გასასწორებლად აბრუნებს მენეჯერი ან დირექტორი." />
       <Card className="mb-4 flex flex-wrap items-center gap-3 p-4">
         <MonthPicker year={year} month={month} setYear={setYear} setMonth={setMonth} />
         <Select value={show} aria-label="რა გამოჩნდეს" onChange={e => setShow(e.target.value as Show)}>
           <option value="pending">გადასაწყვეტი</option>
           <option value="returned">დაბრუნებული გასასწორებლად</option>
           <option value="diff">ყველა განსხვავება</option>
+          <option value="noplan">წარდგენილი ჯერ არ არის</option>
           <option value="all">ყველა ბავშვი</option>
         </Select>
         <div className="ml-auto flex flex-wrap gap-x-4 text-sm text-slate-600">
@@ -157,11 +165,17 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
           ))}
         </Card>
       )}
+      {!failed && !loading && noPlan > 0 && show !== 'noplan' && (
+        <Card className="mb-4 flex flex-wrap items-center gap-2 p-4 text-sm text-slate-700">
+          წარდგენილი ჯერ არ არის: {noPlan} ჩანაწერი. სანამ სია არ გადაიგზავნება, აცდენა არ ითვლება.
+          <Button variant="secondary" className="!px-2.5 !py-1 !text-xs" onClick={() => setShow('noplan')}>ნახვა</Button>
+        </Card>
+      )}
       {plan.closed && !canDecide && <Card className="mb-4 border-violet-200 bg-violet-50 p-4 text-sm text-violet-900">თვე დახურულია, გადაწყვეტილება აღარ იცვლება.</Card>}
       <Card>
         {failed ? <LoadError text={error || 'წარდგენილი ვერ ჩაიტვირთა'} onRetry={() => { plan.reload(); reload(); }} />
           : loading ? <Empty text="იტვირთება..." />
-          : rows.length === 0 ? <Empty text={show === 'pending' ? 'გადასაწყვეტი აცდენა არ არის' : show === 'returned' ? 'გასასწორებელი არაფერია' : show === 'diff' ? 'განსხვავება არ არის' : 'ამ თვეში არც წარდგენილია და არც გაგზავნილი რეპორტი'} /> : (
+          : rows.length === 0 ? <Empty text={show === 'pending' ? 'გადასაწყვეტი აცდენა არ არის' : show === 'returned' ? 'გასასწორებელი არაფერია' : show === 'diff' ? 'განსხვავება არ არის' : show === 'noplan' ? 'ყველა ჩანაწერს წარდგენილი აქვს' : 'ამ თვეში არც წარდგენილია და არც გაგზავნილი რეპორტი'} /> : (
           <Table>
             <thead><tr><Th>{t('child')}</Th><Th>{t('funder')}</Th><Th>დრო</Th><Th>წარდგენილი</Th><Th>რეპორტი</Th><Th>შედეგი</Th><Th>სპეციალისტები</Th></tr></thead>
             <tbody>
@@ -172,7 +186,12 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
                   <Td className="whitespace-nowrap">{names.time(r.visitTime)}</Td>
                   <Td>{r.planned ?? '—'}</Td>
                   <Td className="font-medium">{r.reported}</Td>
-                  <Td>{result(r)}</Td>
+                  <Td>
+                    {result(r)}
+                    {canDecide && excess(r).some(d => d.state !== 'approved') && (canApprove
+                      ? <div className="mt-2"><Button className="!px-2.5 !py-1 !text-xs" onClick={() => ask(excess(r).find(d => d.state !== 'approved')!, true)}>მეტობის დადასტურება</Button></div>
+                      : <div className="mt-1 text-xs text-slate-500">ადასტურებს დირექტორი</div>)}
+                  </Td>
                   <Td>
                     {r.deviations.length === 0 ? <span className="text-slate-600">{r.bySpecialist.map(x => `${names.employee(x.employeePn)} — ${x.visits}`).join(', ') || '—'}</span> : (
                       <ul className="divide-y divide-slate-100">
@@ -195,8 +214,8 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
                             }}>რეპორტის ნახვა</button>}
                             {canDecide && (
                               <div className="flex gap-2">
-                                {d.state !== 'approved' && <Button className="!px-2.5 !py-1 !text-xs" onClick={() => ask(d, true)}>დადასტურება</Button>}
-                                {d.state !== 'rejected' && <Button variant="secondary" className="!px-2.5 !py-1 !text-xs !text-red-700" onClick={() => ask(d, false)}>უარყოფა</Button>}
+                                {d.kind === 'price_differs' && canApprove && d.state !== 'approved' && <Button className="!px-2.5 !py-1 !text-xs" onClick={() => ask(d, true)}>დადასტურება</Button>}
+                                {d.state !== 'rejected' && (canApprove || d.state === 'pending') && <Button variant="secondary" className="!px-2.5 !py-1 !text-xs !text-red-700" onClick={() => ask(d, false)}>{d.kind === 'price_differs' ? 'უარყოფა' : 'დაბრუნება'}</Button>}
                               </div>
                             )}
                           </li>
@@ -212,34 +231,34 @@ export function Discrepancies({ onOpenReport }: { onOpenReport: () => void }) {
       </Card>
 
       {decision && (
-        <Modal title={decision.approve ? 'აცდენის დადასტურება' : 'აცდენის უარყოფა'} onClose={() => setDecision(null)}>
+        <Modal title={decision.approve ? 'აცდენის დადასტურება' : decision.item.kind === 'price_differs' ? 'ფასზე უარი' : 'დაბრუნება გასასწორებლად'} onClose={() => setDecision(null)}>
           <div className="space-y-4 text-sm">
             <div>
-              <div className="font-medium">{names.child(decision.item.childPn)} · {names.employee(decision.item.employeePn)}</div>
-              <div className="text-slate-600">{KIND_LABEL[decision.item.kind]}: {detail(decision.item)}{decision.item.kind === 'visits_gt_plan' && `; წარდგენილია ${decision.item.planVisits}, სულ ჩატარდა ${decision.item.reportVisits}`}</div>
+              <div className="font-medium">{names.child(decision.item.childPn)}{(!decision.approve || decision.item.kind === 'price_differs') && ` · ${names.employee(decision.item.employeePn)}`}</div>
+              <div className="text-slate-600">{KIND_LABEL[decision.item.kind]}{decision.approve && decision.item.kind !== 'price_differs' ? '' : `: ${detail(decision.item)}`}{decision.item.kind === 'visits_gt_plan' && `; წარდგენილია ${decision.item.planVisits}, სულ ჩატარდა ${decision.item.reportVisits}`}</div>
               {excessReason(decision.item) && <div className="text-slate-600">სპეციალისტის მიზეზი: {excessReason(decision.item)}</div>}
             </div>
             <p className="rounded-md bg-slate-50 p-3 text-slate-700">
               {decision.item.kind === 'price_differs'
                 ? decision.approve ? 'ხელფასში სპეციალისტის ფასი ჩაითვლება.' : 'ხელფასში ტარიფის ფასი ჩაითვლება. სპეციალისტს გასწორება არ სჭირდება.'
-                : decision.approve ? 'ეს ვიზიტები ანაზღაურდება.' : 'სპეციალისტს შეტყობინება მიუვა და მხოლოდ ეს ბავშვი გაეხსნება გასასწორებლად.'}
+                : decision.approve ? 'ამ ბავშვის ყველა სპეციალისტის ვიზიტი ანაზღაურდება.' : 'სპეციალისტს შეტყობინება მიუვა და მხოლოდ ეს ბავშვი გაეხსნება გასასწორებლად.'}
             </p>
             {!decision.approve && (
-              <Field label="მიზეზი">
+              <Field label="მიზეზი (ან დაწერეთ კომენტარი)">
                 <Select value={reason} aria-label="უარის მიზეზი" className="w-full" onChange={e => setReason(e.target.value)}>
                   <option value="">აირჩიეთ</option>
                   {rejectionReasons.filter(r => r.state === 'active').map(r => <option key={r.code} value={r.code}>{r.name}</option>)}
                 </Select>
               </Field>
             )}
-            <Field label="კომენტარი (არ არის სავალდებულო)">
+            <Field label={decision.approve ? 'კომენტარი (არ არის სავალდებულო)' : 'კომენტარი'}>
               <Input value={comment} aria-label="კომენტარი" maxLength={500} className="w-full" onChange={e => setComment(e.target.value)} />
             </Field>
             {problem && <div role="alert" className="text-red-600">{problem}</div>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setDecision(null)}>{t('close')}</Button>
               <Button variant={decision.approve ? 'primary' : 'danger'} disabled={busy} onClick={() => void confirm()}>
-                {busy ? 'ინახება...' : decision.approve ? 'ვადასტურებ' : 'უარყოფა და დაბრუნება'}
+                {busy ? 'ინახება...' : decision.approve ? 'ვადასტურებ' : decision.item.kind === 'price_differs' ? 'უარყოფა' : 'დაბრუნება'}
               </Button>
             </div>
           </div>

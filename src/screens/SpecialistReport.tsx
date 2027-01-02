@@ -11,7 +11,7 @@ import { AddChild } from '../ui/AddChild';
 import { Field, Modal, ToastBar, useToast } from '../ui/shared';
 import { errorText } from '../lib/common';
 import { usePlan } from '../lib/usePlan';
-import { comparisonKey, findPlanLine, findTariff, tariffsForMonth } from '../lib/comparison';
+import { comparisonKey, findPlanLine, findTariff, hasPlanList, tariffsForMonth } from '../lib/comparison';
 import { money } from '../lib/pay';
 import { useReportMoney } from '../lib/useReportMoney';
 import { parseReportExcel, type ReportExcelResult } from '../lib/reportExcel';
@@ -265,7 +265,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   const limitFor = (item: Pick<ReportItem, 'childPn' | 'funderCode' | 'visitTime'> & { id?: string }) => {
     const key = comparisonKey(planLines, item);
     const same = (x: Pick<ReportItem, 'childPn' | 'funderCode' | 'visitTime'>) => x.childPn === item.childPn && comparisonKey(planLines, x) === key;
-    const planned = planStatus === 'ready' ? findPlanLine(planLines, item)?.visits ?? null : null;
+    const planned = planStatus === 'ready' ? findPlanLine(planLines, item)?.visits ?? (hasPlanList(planLines, item) ? 0 : null) : null;
     const others = sent && planStatus === 'ready' ? sent.filter(same).reduce((sum, x) => sum + x.visits, 0) : null;
     const mine = (report?.items ?? []).filter(x => x.id !== item.id && same(x)).reduce((sum, x) => sum + Number(x.visits || 0), 0);
     return { planned, others, mine, left: planned === null || others === null ? null : Math.max(0, planned - others - mine) };
@@ -277,7 +277,7 @@ export function SpecialistReport({ start, onBack }: { start: OpenReport; onBack:
   const limitText = (head: GroupHead, childPn: string) => {
     const x = limitFor({ childPn, funderCode: head.funderCode, visitTime: head.visitTime });
     return [
-      planStatus !== 'ready' ? '' : x.planned === null ? 'წარდგენილი ჯერ არ არის' : `წარდგენილი: ${x.planned}`,
+      planStatus !== 'ready' ? '' : x.planned === null ? 'წარდგენილი ჯერ არ არის' : x.planned === 0 ? 'წარდგენილში არ არის' : `წარდგენილი: ${x.planned}`,
       x.others === null ? '' : `სხვებმა გაგზავნეს: ${x.others}`,
       x.mine ? `თქვენს სხვა პროგრამაში: ${x.mine}` : '',
       x.left === null ? '' : `დარჩენილია: ${x.left}`,
