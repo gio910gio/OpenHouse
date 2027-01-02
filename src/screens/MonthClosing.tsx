@@ -54,7 +54,7 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
 
   const label = `${MONTHS_FULL[month - 1]} ${year}`;
   const future = new Date(year, month - 1, 1) > now;
-  const blockers = status ? status.pending + status.inCorrection : 0;
+  const blockers = status ? status.pending + status.inCorrection + status.tariffsPending + status.tariffsRejected : 0;
   const autoDay = new Date(year, month, 21);
 
   const confirm = async () => {
@@ -92,6 +92,8 @@ export function MonthClosing({ onNavigate }: { onNavigate: (key: NavKey) => void
                 {status.pending > 0 ? <Line kind="stop" text={`გადასაწყვეტია ${status.pending} აცდენა`} action="აცდენები" onAction={() => openDiscrepancies('pending')} />
                   : <Line kind="ok" text="გადასაწყვეტი აცდენა არ არის" />}
                 {status.inCorrection > 0 && <Line kind="stop" text={`სპეციალისტმა ჯერ არ გაასწორა ${status.inCorrection} ჩანაწერი`} action="აცდენები" onAction={() => openDiscrepancies('returned')} />}
+                {status.tariffsPending > 0 && <Line kind="stop" text={`დასამტკიცებელია ${status.tariffsPending} ახალი ტარიფი`} action="ტარიფები" onAction={() => onNavigate('tariffs')} />}
+                {status.tariffsRejected > 0 && <Line kind="stop" text={`სპეციალისტმა ჯერ არ შეცვალა ${status.tariffsRejected} დაუმტკიცებელი ტარიფი`} action="ტარიფები" onAction={() => onNavigate('tariffs')} />}
                 <Line kind={status.reports ? 'ok' : 'warn'} text={`გაგზავნილი რეპორტი: ${status.reports}`} />
                 {status.missing.length > 0 && <Line kind="warn" text={`რეპორტი არ გამოუგზავნია (${status.missing.length}): ${status.missing.join(', ')}`} action="თვის რეპორტი" onAction={() => onNavigate('reports')} />}
                 <Line kind={status.presentations ? 'ok' : 'warn'} text={`გადაგზავნილი წარდგენილი: ${status.presentations}`} />

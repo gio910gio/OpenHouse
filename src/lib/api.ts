@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { cleanPhone, effectiveName, todayIso } from './common';
-import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem } from '../types';
+import type { AppNotification, BonusOrder, Deviation, Employee, Child, RefItem, Tariff, TariffRequest, Role, FixedSalaryVersion, EmploymentPeriod, PlanLine, Presentation, PresentationItem, Report, ReportItem } from '../types';
 
 // ---------- auth ----------
 
@@ -396,7 +396,7 @@ export async function cancelPresentation(id: string): Promise<void> {
 
 export interface MonthStatus {
   closed: boolean; closedAt: string | null; closedBy: string | null; kind: 'manual' | 'auto' | null; comment: string | null;
-  pending: number; inCorrection: number; reports: number; missing: string[]; presentations: number; openPresentations: number;
+  pending: number; inCorrection: number; tariffsPending: number; tariffsRejected: number; reports: number; missing: string[]; presentations: number; openPresentations: number;
 }
 
 export async function getMonthStatus(year: number, month: number): Promise<MonthStatus> {
@@ -745,7 +745,7 @@ export async function softDeleteEmployee(id: string, reason: string, actorPn: st
 // ---------- children ----------
 
 const TABLE_LABEL: Record<string, string> = {
-  manager_plans: 'წარდგენილში', presentations: 'წარდგენილში', plan_items: 'ძველ გეგმაში', report_items: 'რეპორტში', deviations: 'აცდენებში', tariffs: 'ტარიფში',
+  manager_plans: 'წარდგენილში', presentations: 'წარდგენილში', plan_items: 'ძველ გეგმაში', report_items: 'რეპორტში', deviations: 'აცდენებში', tariffs: 'ტარიფში', tariff_requests: 'ახალი ტარიფის მოთხოვნაში',
 };
 
 /** დედა-მამის სვეტები მხოლოდ მაშინ იგზავნება, როცა შეცვლილია. */
@@ -816,6 +816,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
     return [
       ['presentations', 'visit_time'],
       ['tariffs', 'visit_time'],
+      ['tariff_requests', 'visit_time'],
       ['report_items', 'visit_time'],
     ];
   }
@@ -823,6 +824,7 @@ function refUsageChecks(kind: RefKind): [string, string][] {
   const col = kind === 'programs' ? 'program_code' : kind === 'funders' ? 'funder_code' : 'status_code';
   return [
     ['tariffs', col],
+    ['tariff_requests', col],
     ...(kind === 'funders' ? [['presentations', col] as [string, string]] : []),
     ['plan_items', col],
     ['report_items', col],
@@ -930,10 +932,12 @@ async function replaceOpenTariff(t: Tariff, old: Record<string, unknown> | null)
 
 export async function createTariff(t: Tariff, actorPn: string) {
   checkTariff(t);
-  const { data: open, error } = await supabase.from('tariffs').select('*')
+  // ერთ პროგრამაზე სხვადასხვა დროს თავისი ფასი აქვს
+  const same = supabase.from('tariffs').select('*')
     .eq('personal_number', t.personalNumber).eq('program_code', t.programCode)
     .eq('funder_code', t.funderCode).eq('status_code', t.statusCode)
-    .is('valid_to', null).maybeSingle();
+    .is('valid_to', null);
+  const { data: open, error } = await (t.visitTime ? same.eq('visit_time', t.visitTime) : same.is('visit_time', null)).maybeSingle();
   if (error) throw error;
   const id = await replaceOpenTariff(t, open);
   await createAuditLog({ actorPn, action: 'create', entity: 'tariffs', entityId: id, oldValue: open ?? undefined, newValue: t });
@@ -954,6 +958,21 @@ export async function updateTariff(t: Tariff, actorPn: string) {
     if (error) throw error;
   }
   await createAuditLog({ actorPn, action: 'update', entity: 'tariffs', entityId: id, oldValue: old, newValue: t });
+}
+
+/** ახალი ტარიფები, რომლებიც დირექტორს ან სპეციალისტს ელოდება. სპეციალისტს ბაზა მხოლოდ თავისას აძლევს. */
+export async function getTariffRequests(): Promise<TariffRequest[]> {
+  const rows = await fetchAll((a, b) => supabase.from('tariff_requests').select('*').neq('state', 'approved').order('created_at').order('id').range(a, b));
+  return rows.map(r => ({
+    id: r.id as string, year: Number(r.year), month: Number(r.month), employeePn: r.employee_pn as string,
+    programCode: r.program_code as string, funderCode: r.funder_code as string, statusCode: r.status_code as string,
+    visitTime: r.visit_time as string, price: Number(r.price), state: r.state as TariffRequest['state'], note: (r.note as string | null) ?? '',
+  }));
+}
+
+export async function decideTariffRequest(id: string, approve: boolean, price: number, note: string): Promise<void> {
+  const { error } = await supabase.rpc('decide_tariff_request', { p_id: id, p_approve: approve, p_price: approve ? price : null, p_note: note });
+  if (error) throw error;
 }
 
 async function canDeleteTariff(t: Tariff): Promise<{ ok: boolean; reason?: string }> {

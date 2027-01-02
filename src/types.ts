@@ -189,6 +189,22 @@ export interface Deviation {
   decidedAt: string | null;
 }
 
+/** რეპორტში ჩაწერილი ახალი ტარიფი, რომელსაც დირექტორი განიხილავს. */
+export interface TariffRequest {
+  id: string;
+  year: number;
+  month: number;
+  employeePn: string;
+  programCode: string;
+  funderCode: string;
+  statusCode: string;
+  visitTime: string;
+  /** სპეციალისტის ჩაწერილი ფასი */
+  price: number;
+  state: 'pending' | 'approved' | 'rejected';
+  note: string;
+}
+
 export interface AppNotification {
   id: string;
   title: string;

@@ -5,7 +5,7 @@ import { useT } from '../i18n';
 import { Card, PageHeader, Button, Input, Select, Badge, Table, Th, Td, Empty } from '../ui/primitives';
 import { Field, Modal, ToastBar, useToast } from '../ui/shared';
 import { MonthPicker } from '../ui/MonthPicker';
-import type { Deviation, DeviationKind, RefItem } from '../types';
+import type { Deviation, DeviationKind, RefItem, TariffRequest } from '../types';
 import * as api from '../lib/api';
 import { errorText, formatDateTime } from '../lib/common';
 import { compareMonth, comparisonKey, type ComparisonRow } from '../lib/comparison';
@@ -250,12 +250,20 @@ export function Corrections({ onOpenReport }: { onOpenReport: () => void }) {
   const t = useT();
   const names = useNames();
   const [rows, setRows] = useState<Deviation[] | null>(null);
+  const [tariffRows, setTariffRows] = useState<TariffRequest[]>([]);
   const [error, setError] = useState('');
   const load = useCallback(() => {
     setError('');
-    api.getDeviations({ state: 'rejected' }).then(list => setRows(list.filter(isReturned))).catch(e => setError(errorText(e)));
+    Promise.all([api.getDeviations({ state: 'rejected' }), api.getTariffRequests()]).then(([list, requests]) => {
+      setTariffRows(requests.filter(q => q.state === 'rejected'));
+      setRows(list.filter(isReturned));
+    }).catch(e => setError(errorText(e)));
   }, []);
   useEffect(load, [load]);
+  const open = (x: { year: number; month: number; employeePn: string }) => {
+    useStore.setState({ openReport: { year: x.year, month: x.month, employeePn: x.employeePn } });
+    onOpenReport();
+  };
 
   return (
     <div>
@@ -263,10 +271,20 @@ export function Corrections({ onOpenReport }: { onOpenReport: () => void }) {
       <Card>
         {error ? <LoadError text={error} onRetry={load} />
           : rows === null ? <Empty text="იტვირთება..." />
-          : rows.length === 0 ? <Empty text="გასასწორებელი არაფერია" /> : (
+          : rows.length + tariffRows.length === 0 ? <Empty text="გასასწორებელი არაფერია" /> : (
           <Table>
             <thead><tr><Th>{t('period')}</Th><Th>{t('child')}</Th><Th>{t('program')}</Th><Th>აცდენა</Th><Th>მიზეზი</Th><Th>{' '}</Th></tr></thead>
             <tbody>
+              {tariffRows.map(q => (
+                <tr key={q.id}>
+                  <Td className="whitespace-nowrap">{monthLabel(q.year, q.month)}</Td>
+                  <Td>—</Td>
+                  <Td>{names.program(q.programCode)}</Td>
+                  <Td>ახალი ტარიფი არ დამტკიცდა · {q.price.toFixed(2)} ₾</Td>
+                  <Td>{q.note}</Td>
+                  <Td><Button className="!px-3 !py-1.5" onClick={() => open(q)}><Pencil size={14} /> გასწორება</Button></Td>
+                </tr>
+              ))}
               {rows.map(d => (
                 <tr key={d.id}>
                   <Td className="whitespace-nowrap">{monthLabel(d.year, d.month)}</Td>
@@ -275,10 +293,7 @@ export function Corrections({ onOpenReport }: { onOpenReport: () => void }) {
                   <Td>{KIND_LABEL[d.kind]} · {d.ownVisits} ვიზიტი</Td>
                   <Td><div>{names.reason(d.reasonCode)}</div><div className="text-xs text-slate-500">{d.resolutionNote}</div></Td>
                   <Td>
-                    <Button className="!px-3 !py-1.5" onClick={() => {
-                      useStore.setState({ openReport: { year: d.year, month: d.month, employeePn: d.employeePn } });
-                      onOpenReport();
-                    }}><Pencil size={14} /> გასწორება</Button>
+                    <Button className="!px-3 !py-1.5" onClick={() => open(d)}><Pencil size={14} /> გასწორება</Button>
                   </Td>
                 </tr>
               ))}

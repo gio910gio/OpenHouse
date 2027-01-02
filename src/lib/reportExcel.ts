@@ -96,8 +96,11 @@ export function parseReportSheet(data: ArrayBuffer, ctx: ReportExcelContext): Re
         if (!funder) bad('funder', `ცნობარში არ არის: ${text(cell('funder'))}`);
         if (!status) bad('status', `ცნობარში არ არის: ${text(cell('status'))}`);
         if (program && funder && status) {
-          tariff = ctx.tariffs.find(x => x.programCode === program.code && x.funderCode === funder.code && x.statusCode === status.code);
-          if (!tariff) bad('program', `ამ თვეში ტარიფი არ არის: ${program.name} · ${funder.name} · ${status.name}`);
+          const same = ctx.tariffs.filter(x => x.programCode === program.code && x.funderCode === funder.code && x.statusCode === status.code);
+          const time = findRef(ctx.visitTimes, cell('time'))?.code;
+          tariff = same.length > 1 ? same.find(x => x.visitTime === time) ?? same.find(x => !x.visitTime) : same[0];
+          if (!tariff && same.length) bad('time', 'ამ პროგრამაზე რამდენიმე ტარიფია, ფაილში ვიზიტის დრო უნდა ეწეროს');
+          else if (!tariff) bad('program', `ამ თვეში ტარიფი არ არის: ${program.name} · ${funder.name} · ${status.name}`);
         }
       }
     }

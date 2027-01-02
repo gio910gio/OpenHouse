@@ -12,7 +12,7 @@ export function findPlanLine(lines: PlanLine[], item: Pick<ReportItem, 'childPn'
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-const tariffKey = (t: Tariff) => [t.personalNumber, t.programCode, t.funderCode, t.statusCode].join('|');
+const tariffKey = (t: Tariff) => [t.personalNumber, t.programCode, t.funderCode, t.statusCode, t.visitTime ?? ''].join('|');
 
 /** კონკრეტულ თვეში მოქმედი ტარიფები: ტარიფი მოქმედებს იმ თვიდან, რომელშიც ხვდება valid_from. */
 export function tariffsForMonth(versions: Tariff[], year: number, month: number): Tariff[] {
@@ -25,6 +25,13 @@ export function tariffsForMonth(versions: Tariff[], year: number, month: number)
     if (!current || from > (current.validFrom ?? '')) best.set(tariffKey(t), t);
   }
   return [...best.values()];
+}
+
+/** თვის ტარიფებიდან შესაბამისი. ტარიფი, რომელშიც დრო არ წერია, ნებისმიერ დროს ერგება; ზუსტი დრო უპირატესია. */
+export function findTariff(list: Tariff[], pn: string, x: Pick<ReportItem, 'programCode' | 'funderCode' | 'statusCode' | 'visitTime'>): Tariff | undefined {
+  const same = list.filter(t => t.personalNumber === pn && t.programCode === x.programCode && t.funderCode === x.funderCode && t.statusCode === x.statusCode);
+  if (!x.visitTime) return same.length === 1 ? same[0] : same.find(t => !t.visitTime);
+  return same.find(t => t.visitTime === x.visitTime) ?? same.find(t => !t.visitTime);
 }
 
 export interface ComparisonRow {

@@ -81,7 +81,7 @@ const translations: Record<string, Record<Lang, string>> = {
   select_specialist: { ka: 'აირჩიეთ სპეციალისტი', en: 'Select specialist' },
   same_children_other: { ka: 'იგივე ბავშვები — სხვა სპეციალისტები', en: 'Same children — other specialists' },
   prices_not_displayed: { ka: 'სხვა სპეციალისტების ფასები არ ჩანს.', en: 'Prices of other specialists are not displayed.' },
-  tariffs_key_subtitle: { ka: 'გასაღები: პირადი ნომერი + პროგრამა + დამფინანსებელი + სტატუსი', en: 'Key: personal number + program + funder + status' },
+  tariffs_key_subtitle: { ka: 'გასაღები: პირადი ნომერი + პროგრამა + დამფინანსებელი + სტატუსი + ვიზიტის დრო', en: 'Key: personal number + program + funder + status + duration' },
   ref_workflow_subtitle: { ka: 'ახალი ჩანაწერი ჯერ მოლოდინშია, დადასტურების შემდეგ აქტიურდება', en: 'New entries stay pending until approved' },
   birth_date: { ka: 'დაბადების თარიღი', en: 'Birth date' },
   time: { ka: 'დრო', en: 'Time' },

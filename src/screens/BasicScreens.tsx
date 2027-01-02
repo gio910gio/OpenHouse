@@ -1,3 +1,4 @@
+import { TariffRequests } from './TariffRequests';
 import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import { useT, useLang, Lang } from '../i18n';
@@ -1299,7 +1300,7 @@ export function Tariffs() {
 
   const history = !editing || editing._new ? [] : allTariffs.filter(x =>
     x.personalNumber === editing.personalNumber && x.programCode === editing.programCode &&
-    x.funderCode === editing.funderCode && x.statusCode === editing.statusCode && (!x.validTo || x.validTo > (x.validFrom ?? '')));
+    x.funderCode === editing.funderCode && x.statusCode === editing.statusCode && (x.visitTime ?? '') === (allTariffs.find(y => y.id === editing.id)?.visitTime ?? '') && (!x.validTo || x.validTo > (x.validFrom ?? '')));
 
   const save = async () => {
     if (!editing) return;
@@ -1335,6 +1336,7 @@ export function Tariffs() {
         <Button onClick={() => setEditing({ id: '', personalNumber: '', programCode: '', funderCode: '', statusCode: '', visitTime: '', price: 0, active: true, validFrom: todayIso(), _new: true })}>
           <Plus size={16} /> {t('add')}
         </Button>) : undefined} />
+      <TariffRequests canDecide={canManage} />
       <Card>
         {tariffs.length === 0 ? <Empty text={t('no_data')} /> : (
         <Table>

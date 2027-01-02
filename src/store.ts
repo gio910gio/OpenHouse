@@ -5,7 +5,7 @@ import type {
 } from './types';
 import { getBonusOrders, getDeviations, getFixedSalaries, getSessionProfile, loadBasics as loadBasicsFromDb, getPeople, getReports, refreshDeviations, signIn, signOut } from './lib/api';
 import type { SessionProfile } from './lib/api';
-import { tariffsForMonth } from './lib/comparison';
+import { findTariff, tariffsForMonth } from './lib/comparison';
 import { errorText } from './lib/common';
 import { bonusGross, money, payrollTaxes } from './lib/pay';
 import { isSupabaseConfigured } from './lib/supabase';
@@ -199,9 +199,7 @@ export const useStore = create<State>((set, get) => ({
         let price = item.price; // ტარიფის ფასი, რომელიც ბაზამ რეპორტის შენახვისას ჩაწერა
         if (item.overridePrice) {
           const approved = own.some(d => d.kind === 'price_differs' && d.state === 'approved');
-          if (!approved) price = tariffs.find(t =>
-            t.personalNumber === employee.personalNumber && t.programCode === item.programCode &&
-            t.funderCode === item.funderCode && t.statusCode === item.statusCode)?.price ?? 0;
+          if (!approved) price = findTariff(tariffs, employee.personalNumber, item)?.price ?? 0;
         }
         earned += price * item.visits;
       }
